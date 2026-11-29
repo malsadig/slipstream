@@ -1,8 +1,11 @@
 #include "slipstream/stream_decoder.hpp"
 
-StreamDecodeResult StreamDecoder::feed(std::span<const std::byte> input) {
+void StreamDecoder::feed(std::span<const std::byte> input, StreamDecodeResult& result) {
+    result.messages.clear();
+    result.error = error_;
+
     if (error_ != CodecError::NONE) {
-        return {error_, {}};
+        return;
     }
 
     for (auto byte : input) {
@@ -10,7 +13,6 @@ StreamDecodeResult StreamDecoder::feed(std::span<const std::byte> input) {
     }
 
     auto consumed {0uz};
-    StreamDecodeResult result{};
 
     while (consumed < pending_.size()) {
         const auto decoded = decodeOne(
@@ -33,7 +35,11 @@ StreamDecodeResult StreamDecoder::feed(std::span<const std::byte> input) {
         pending_.begin(),
         pending_.begin() + consumed
     );
+}
 
+StreamDecodeResult StreamDecoder::feed(std::span<const std::byte> input) {
+    StreamDecodeResult result{};
+    feed(input, result);
     return result;
 }
 

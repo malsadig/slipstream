@@ -28,7 +28,10 @@ namespace slipstream::server {
             std::size_t capacity, IReportSink* reports = nullptr,
             DecisionEngine* decisions = nullptr, IOrderSink* orders = nullptr,
             LatencySamples* latencies = nullptr): 
-            symbol_(symbol), vwap_(window_ns, capacity), 
+            symbol_(symbol), symbol_matchable_(
+                symbol_.size() <= kSymbolSize
+                && symbol_.find('\0') == std::string::npos
+            ), vwap_(window_ns, capacity), 
             warmup_(window_ns), reports_(reports), decisions_(decisions),
             orders_(orders), latencies_(latencies)  {
             if ((decisions_ != nullptr) != (orders_ != nullptr)) {
@@ -65,6 +68,7 @@ namespace slipstream::server {
                 }
 
                 vwap_.onQuote(*quote);
+                cached_vwap_ = vwap_.value();
 
                 book_ = {
                     quote->ts_ns,
@@ -79,7 +83,7 @@ namespace slipstream::server {
                 }
 
                 if (reports_) {
-                    const auto value = vwap_.value();
+                    const auto value = cached_vwap_;
                     
                     ReportSnapshot report{};
                     report.ts_ns = book_.ts_ns;
@@ -109,7 +113,7 @@ namespace slipstream::server {
                 const auto status = decisions_->decide(
                     *trade,
                     book_,
-                    vwap_.value(),
+                    cached_vwap_,
                     warmedUp() && session_state_ == SessionState::OPEN
                 );
 
@@ -163,8 +167,15 @@ namespace slipstream::server {
         // We need to ensure we only match on the substring up until
         // the first null space, since symbol is null padded
         bool matches(const char (&raw)[kSymbolSize]) const noexcept {
-            const std::string_view bounded{raw, kSymbolSize};
-            return bounded.substr(0, bounded.find('\0')) == symbol_;
+            if (!symbol_matchable_) {
+                return false;
+            }
+
+            const auto length = symbol_.size();
+
+            return (length == kSymbolSize || raw[length] == '\0')
+                && std::string_view{raw, length}
+                    == std::string_view{symbol_};
         }
 
         static std::optional<BookLevel> makeLevel(std::int64_t px, std::uint32_t qty) {
@@ -175,7 +186,9 @@ namespace slipstream::server {
         }
 
         std::string symbol_;
+        bool symbol_matchable_;
         RollingVwap vwap_;
+        std::optional<std::int64_t> cached_vwap_{};
         WarmupGate warmup_;
         L1Book book_{};
         IReportSink* reports_{}; // Borrowed; must outlive the handler.

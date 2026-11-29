@@ -62,6 +62,51 @@ Recorded on 2026-11-29 with the same Release binaries and input, using 5,000 sam
 
 The timer runs from just after Trade receive to completion of the NewOrder send inside the server. That OE path stays on TCP in both runs. Similar timings are expected for this paced workload; one run per mode doesn't establish that transport caused the differences. Receive batching and scheduling may contribute to the tail, but I haven't profiled their contribution. The [benchmark notes](docs/benchmark.md) give the host details, exact interval, results and reproduction commands.
 
+## Profiling
+
+I profiled the server during the same 5,000-trade TCP workload, using a Release build with debug symbols. The capture used perf 7.2.11-1, `cpu-clock:u` at a requested 9,999 Hz, and DWARF user-space call stacks.
+
+![Slipstream user-space CPU profile](docs/assets/slipstream-cpu.svg)
+
+Of the 535 CPU samples, 95% came from the feed thread and 5% from the reporting thread. The feed stacks show receive/poll wrappers, clock reads, decoding and message dispatch. Decoder allocation and cleanup are also visible.
+
+Width represents sample count; height shows call depth. This short capture does not measure blocked time or kernel networking work, and does not establish the cause of tail latency. The unprofiled latency results above remain the baseline.
+
+With `perf` installed, build and capture from the repo root:
+
+```bash
+cmake -S . -B build-profile -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_FLAGS_RELEASE='-O3 -DNDEBUG -g'
+cmake --build build-profile --target slipstream md_client oe_client --parallel
+python3 bench/benchmark_tcp.py --transport tcp --build-dir build-profile \
+    --profile --md-port 16200 --oe-port 16300
+```
+
+`--profile` attaches `perf` to the server after readiness, including its reporting thread. It uses `--call-graph dwarf,8192 --user-callchains` and saves the capture, logs and metadata under the printed `tmp/profile-tcp-...` directory. Keep the profiling binaries available when decoding the stacks.
+
+Clone the [FlameGraph scripts](https://github.com/brendangregg/FlameGraph) once. This is the revision used for the graph above:
+
+```bash
+git clone https://github.com/brendangregg/FlameGraph.git tmp/FlameGraph
+git -C tmp/FlameGraph checkout 41fee1f99f9276008b7cd112fca19dc3ea84ac32
+```
+
+Set `profile_run` to the directory printed by your capture, then generate the SVG:
+
+```bash
+profile_run=tmp/profile-tcp-REPLACE_WITH_YOUR_RUN
+
+perf script -i "$profile_run/perf.data" \
+    -F comm,pid,tid,time,event,ip,sym,dso > "$profile_run/perf.script"
+perl tmp/FlameGraph/stackcollapse-perf.pl --tid \
+    "$profile_run/perf.script" > "$profile_run/stacks.folded"
+mkdir -p docs/assets
+perl tmp/FlameGraph/flamegraph.pl \
+    --title "Slipstream user-space CPU: TCP replay" --countname samples \
+    "$profile_run/stacks.folded" > docs/assets/slipstream-cpu.svg
+git -C tmp/FlameGraph rev-parse HEAD > "$profile_run/flamegraph-revision.txt"
+```
+
 ## Known limitations
 
 - The server tracks one symbol and uses the latest processed state, without merging MD and OE by event timestamp.

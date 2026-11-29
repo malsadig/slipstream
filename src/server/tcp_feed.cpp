@@ -145,6 +145,14 @@ namespace slipstream::server {
 
         std::array<std::byte, 4096> buffer{};
 
+        std::array<StreamDecodeResult, 2> batches{};
+
+        for (auto& batch : batches) {
+            batch.messages.reserve(
+                buffer.size() / kHeartbeatWireSize + 1
+            );
+        }
+
         using Clock = std::chrono::steady_clock;
         constexpr auto stale_interval = std::chrono::seconds{5};
         auto next_stale = Clock::now() + stale_interval;
@@ -258,11 +266,14 @@ namespace slipstream::server {
 
                 const auto received_at = Clock::now();
 
-                auto result = decoders[i].feed(
-                    std::span<const std::byte> {
+                auto& result = batches[i];
+
+                decoders[i].feed(
+                    std::span<const std::byte>{
                         buffer.data(),
                         static_cast<std::size_t>(received)
-                    }
+                    },
+                    result
                 );
 
                 for (const auto& message : result.messages) {

@@ -117,6 +117,69 @@ UDP's recorded percentiles are lower, but one run per mode cannot establish that
 
 The percentiles combine accepted trades with trades rejected early by the size check. They should not be read as accepted-order-only latency. Logging remains enabled, and the measurement does not separate decoding, decision work and send cost, so it cannot identify which part accounts for the time.
 
-Each recorded result is a single run. With 5,000 samples, p99.9 selects rank 4,995, leaving only five sample positions above it. The maximum is not reported, and these tails should not be treated as stable estimates.
+Each transport result above is a single run. With 5,000 samples, p99.9 selects rank 4,995, leaving only five sample positions above it. The maximum is not reported, and these tails should not be treated as stable estimates.
 
-Profiling and the flame graph are a separate M5 task.
+The [CPU profile and flame graph](../README.md#profiling) show sampled user-space work separately from these latency measurements.
+
+## Latency experiment 1: decoder storage reuse
+
+The profile showed allocations while decoding messages. I changed the server to reserve a result batch for each TCP leg before processing starts, then clear and reuse those batches on subsequent receives. This removes repeated output-batch allocations; the existing owning decoder API remains available to the clients.
+
+Recorded on 2026-11-29 with the same host and Release flags (`-O3 -DNDEBUG`). I preserved both server binaries and ran three pairs in original/reuse, reuse/original, original/reuse order. Every run used the same replay-client binaries, input, logging and 5,000-trade TCP workload, with fresh ports and no profiler. The timer boundaries stayed the same.
+
+| Run | Server | p50 | p99 | p99.9 |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Original | 47.288 µs | 79.019 µs | 117.169 µs |
+| 2 | Decoder reuse | 46.397 µs | 112.686 µs | 149.181 µs |
+| 3 | Decoder reuse | 49.067 µs | 113.309 µs | 166.556 µs |
+| 4 | Original | 46.705 µs | 115.471 µs | 131.601 µs |
+| 5 | Original | 49.200 µs | 117.278 µs | 142.734 µs |
+| 6 | Decoder reuse | 48.010 µs | 108.942 µs | 139.966 µs |
+
+Comparing the medians of the three run percentiles, p50 increased 1.5%, p99 decreased 2.4%, and p99.9 increased 13.4%. These summarize separate runs, not pooled samples. The result is mixed, with p99.9 worse in two of three pairs, so I haven't demonstrated a latency improvement from removing these allocations.
+
+Both builds and the existing Debug codec tests passed. All six runs produced 113 selected Quote reports, 5,000 latency samples and 2,500 A/2,500 R responses, with all processes exiting successfully. Input and replay-client hashes matched across runs.
+
+The local record is `tmp/latency-opt-kb4a40nr/decoder-comparison.json`, with individual runs under `decoder-runs/`. Preserved binaries, build settings, source diffs and hashes are alongside them. The source base was `9f95cfe`, with the candidate's uncommitted decoder changes recorded in its saved diff. Decoder reuse remains the control for the next experiment; these results do not establish it as a latency win.
+
+## Latency experiment 2: symbol matching
+
+I replaced the per-message search for a symbol's terminating NUL with a comparison using the selected symbol's known length. A startup check records whether that selected string can match. The comparison still checks the terminator for shorter names and preserves full-width names, prefixes and the handling of bytes after a NUL.
+
+Recorded on 2026-11-29 using the same three-pair method, host, Release flags, replay-client binaries, workload and logging, without a profiler. Both variants include decoder reuse. The control is the preserved decoder-reuse server; the candidate adds only the symbol-matching change. These are fresh control runs, rather than a comparison with the earlier experiment's timings.
+
+| Run | Server | p50 | p99 | p99.9 |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Decoder reuse | 47.782 µs | 118.153 µs | 147.108 µs |
+| 2 | + Symbol matching | 46.221 µs | 82.408 µs | 113.980 µs |
+| 3 | + Symbol matching | 47.466 µs | 107.011 µs | 147.369 µs |
+| 4 | Decoder reuse | 50.146 µs | 114.149 µs | 140.023 µs |
+| 5 | Decoder reuse | 46.054 µs | 110.484 µs | 137.738 µs |
+| 6 | + Symbol matching | 46.517 µs | 83.513 µs | 122.054 µs |
+
+Comparing the medians of the three run percentiles, p50 decreased 2.6%, p99 decreased 26.8%, and p99.9 decreased 12.8%. p99 improved in all three pairs; p50 and p99.9 improved in two pairs each. This is a promising observed improvement for this workload, but three pairs do not establish a guaranteed speedup or explain the latency tail. These are per-run summaries, not pooled percentiles or a measurement of the combined gain over the original server.
+
+Both builds and the existing Debug VWAP/handler tests passed. All six runs passed the same Quote, response and latency-sample counts as the first experiment, with successful process exits and matching input/client hashes.
+
+The local record is `tmp/latency-opt-kb4a40nr/symbol-comparison.json`, with runs under `symbol-runs/`. The candidate is preserved under `symbol-match/`, with its source diff, build settings and hashes alongside. It becomes the control for the VWAP-cache experiment.
+
+## Latency experiment 3: cached VWAP
+
+I cached the current VWAP immediately after each selected Quote update and reused it for reporting and Trade decisions. This avoids repeating the division for every Trade. Both-zero Quotes still refresh the cache after eviction, including an unavailable result when the window becomes empty.
+
+Recorded on 2026-11-29 using the same three-pair method, host, Release flags, replay-client binaries, workload and logging, without a profiler. Both variants include decoder reuse and the symbol-matching change. The control is the preserved symbol-matching server; the candidate adds only the VWAP cache. These are fresh control runs with unchanged timer boundaries.
+
+| Run | Server | p50 | p99 | p99.9 |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Symbol matching | 46.472 µs | 108.615 µs | 152.550 µs |
+| 2 | + VWAP cache | 45.004 µs | 103.651 µs | 145.146 µs |
+| 3 | + VWAP cache | 45.853 µs | 102.654 µs | 153.492 µs |
+| 4 | Symbol matching | 45.737 µs | 102.381 µs | 150.719 µs |
+| 5 | Symbol matching | 47.369 µs | 103.028 µs | 128.612 µs |
+| 6 | + VWAP cache | 45.493 µs | 101.312 µs | 154.241 µs |
+
+Comparing the medians of the three run percentiles, p50 decreased 2.1%, p99 decreased 0.4%, and p99.9 increased 1.8%. p50 and p99 improved in two pairs each; p99.9 worsened in two pairs. This shows a modest lower median p50 but no clear tail-latency benefit. These are per-run summaries, not pooled percentiles or a measurement of the combined gain from all three changes.
+
+Both builds and the existing Debug VWAP/handler tests passed. Source review confirmed that every successful selected Quote refreshes the cache, including cancellation and eviction; the fixed-price benchmark alone cannot establish refresh across changing prices. All six runs passed the same Quote, response and latency-sample counts, with successful process exits and matching input/client hashes.
+
+The local record is `tmp/latency-opt-kb4a40nr/vwap-comparison.json`, with runs under `vwap-runs/`. The candidate is preserved under `vwap-cache/`, with its source diff, build settings and hashes alongside. This completes the three comparisons; symbol matching showed the strongest observed improvement, while decoder reuse and VWAP caching did not demonstrate a consistent gain across all three percentiles.

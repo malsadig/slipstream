@@ -15,6 +15,11 @@ class StreamDecoder {
 public:
     [[nodiscard]] StreamDecodeResult feed(
         std::span<const std::byte> input);
+
+    // Clears previous messages while retaining their allocated storage.
+    void feed(
+        std::span<const std::byte> input,
+        StreamDecodeResult& result);
     
     [[nodiscard]] CodecError finish();
 

@@ -79,8 +79,12 @@ def main():
     )
     parser.add_argument("--md-group", default="239.255.0.1")
     parser.add_argument("--md-interface", default="127.0.0.1")
+    parser.add_argument("--profile", action="store_true")
 
     args = parser.parse_args()
+
+    if args.profile and shutil.which("perf") is None:
+        parser.error("--profile requires perf")
 
     udp = args.transport == "udp-multicast"
     md_host = args.md_group if udp else "127.0.0.1"
@@ -109,8 +113,9 @@ def main():
     output_root = args.output_root.resolve()
     output_root.mkdir(parents=True, exist_ok=True)
 
+    prefix = "profile" if args.profile else "bench"
     run = Path(tempfile.mkdtemp(
-        prefix=f"bench-{args.transport}-",
+        prefix=f"{prefix}-{args.transport}-",
         dir=output_root,
     ))
 
@@ -171,6 +176,18 @@ def main():
                 if time.monotonic() >= ready_deadline:
                     raise RuntimeError("Server readiness timeout")
                 time.sleep(0.01)
+            
+            if args.profile:
+                commands["perf"] = [
+                    "perf", "record",
+                    "-e", "cpu-clock:u",
+                    "-F", "9999",
+                    "--call-graph", "dwarf,8192",
+                    "--user-callchains",
+                    "-o", str(run / "perf.data"),
+                    "-p", str(server.pid),
+                ]
+                launch("perf")
 
             start_ns = str(time.time_ns() + 1_000_000_000)
 
@@ -312,6 +329,13 @@ def main():
         "responses": dict(statuses),
         "samples": samples,
         "latency_us": percentiles,
+        "profiled": args.profile,
+        "perf_version": (
+            subprocess.check_output(
+                ["perf", "--version"], text=True
+            ).strip()
+            if args.profile else None
+        ),
     }
 
     result = json.dumps(summary, indent=2)
