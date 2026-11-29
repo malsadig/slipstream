@@ -1,6 +1,7 @@
 #pragma once
 
 #include "slipstream/server/decision_engine.hpp"
+#include "slipstream/server/latency_samples.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -15,7 +16,8 @@ namespace slipstream::server {
         std::ostream& out,
         std::string_view symbol,
         const DecisionEngine& decisions,
-        std::uint32_t cap_x10000
+        std::uint32_t cap_x10000,
+        const LatencySummary& latency
     ) {
         const auto market = decisions.marketQty();
         const auto accepted = decisions.acceptedQty();
@@ -95,12 +97,31 @@ namespace slipstream::server {
 
         out << "participation       ";
         printParticipation();
+        
         out << " (cap "
             << static_cast<long double>(cap_x10000) / 100.0L
-            << "%)\n"
-            << "tick-to-order p50   N/A (M4)\n"
-            << "tick-to-order p99   N/A (M4)\n"
-            << "tick-to-order p99.9 N/A (M4)\n";
+            << "%)\n";
+
+        
+        out << "tick-to-order samples " << latency.count << '\n';
+
+        const auto printLatency = [&](const char* label, std::uint64_t ns) {
+            out << label;
+
+            if (latency.count == 0) {
+                out << "N/A";
+            } else {
+                out << std::setprecision(3)
+                    << static_cast<long double>(ns) / 1'000.0L
+                    << " us";
+            }
+
+            out << '\n';
+        };
+
+        printLatency("tick-to-order p50   ", latency.p50_ns);
+        printLatency("tick-to-order p99   ", latency.p99_ns);
+        printLatency("tick-to-order p99.9 ", latency.p999_ns);
 
         out.flush();
         if (!out) {

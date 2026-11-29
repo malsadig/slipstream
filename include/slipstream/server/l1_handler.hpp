@@ -7,6 +7,7 @@
 #include "slipstream/server/l1_book.hpp"
 #include "slipstream/server/decision_engine.hpp"
 #include "slipstream/server/order_sink.hpp"
+#include "slipstream/server/latency_samples.hpp"
 
 #include <limits>
 
@@ -25,10 +26,11 @@ namespace slipstream::server {
     public:
         explicit L1Handler(std::string_view symbol, std::uint64_t window_ns, 
             std::size_t capacity, IReportSink* reports = nullptr,
-            DecisionEngine* decisions = nullptr, IOrderSink* orders = nullptr): 
+            DecisionEngine* decisions = nullptr, IOrderSink* orders = nullptr,
+            LatencySamples* latencies = nullptr): 
             symbol_(symbol), vwap_(window_ns, capacity), 
             warmup_(window_ns), reports_(reports), decisions_(decisions),
-            orders_(orders)  {
+            orders_(orders), latencies_(latencies)  {
             if ((decisions_ != nullptr) != (orders_ != nullptr)) {
                 throw std::invalid_argument(
                     "Decision engine and order sink must be supplied together"
@@ -36,7 +38,8 @@ namespace slipstream::server {
             }
         }
 
-        void onMessage(FeedRole role, const Message& message) override {
+        void onMessage(FeedRole role, const Message& message,
+            std::optional<ReceiveTime> received_at = std::nullopt) override {
             if (role == FeedRole::Console) {
                 const auto* control = std::get_if<SessionControl>(&message);
                 if (!control || !orders_) {
@@ -99,6 +102,10 @@ namespace slipstream::server {
                     return;
                 }
 
+                if (latencies_ && !received_at) {
+                    throw std::logic_error("Missing trade receive timestamp");
+                }
+
                 const auto status = decisions_->decide(
                     *trade,
                     book_,
@@ -124,6 +131,11 @@ namespace slipstream::server {
                 order.limit_px = trade->px;
 
                 orders_->send(order);
+
+                if (latencies_) {
+                    const auto sent_at = LatencySamples::Clock::now();
+                    latencies_->record(*received_at, sent_at);
+                }
 
                 return;
             }
@@ -171,5 +183,6 @@ namespace slipstream::server {
         IOrderSink* orders_{};        // Borrowed.
         std::uint64_t last_order_id_{};
         SessionState session_state_{SessionState::OPEN};
+        LatencySamples* latencies_{};
     };
 }

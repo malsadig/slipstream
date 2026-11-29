@@ -82,6 +82,10 @@ namespace slipstream::server {
         bool parsedBand{false};
         bool parsedParticipation{false};
 
+        bool parsedLatencyCapacity{false};
+
+        bool parsedMdInterface{false};
+
         for (int i = 1; i < argc; i += 2) {
             const std::string_view option{argv[i]};
             const std::string_view value{argv[i + 1]};
@@ -161,7 +165,23 @@ namespace slipstream::server {
 
                 config.report_capacity = capacity;
                 parsedReportCapacity = true;
-            } else if (option == "--md-host" || option == "--oe-host") {
+            } else if (option == "--latency-capacity") {
+                if (parsedLatencyCapacity) {
+                    return std::unexpected(ConfigError::InvalidOption);
+                }
+
+                std::size_t capacity{};
+
+                const auto end = value.data() + value.size();
+                const auto [ptr, error] = std::from_chars(value.data(), end, capacity);
+
+                if (error != std::errc{} || ptr != end || capacity == 0) {
+                    return std::unexpected(ConfigError::LatencyCapacityParseError);
+                }
+
+                config.latency_capacity = capacity;
+                parsedLatencyCapacity = true;
+            }  else if (option == "--md-host" || option == "--oe-host") {
                 const bool isMd = option == "--md-host";
                 auto& endpoint = isMd ? config.md : config.oe;
                 auto& parsed = isMd ? parsedMdHost : parsedOeHost;
@@ -200,11 +220,15 @@ namespace slipstream::server {
                 if (parsedTransport) {
                     return std::unexpected(ConfigError::InvalidOption);
                 }
-                if (value != "tcp") {
+
+                if (value == "tcp") {
+                    config.transport = Transport::TCP;
+                } else if (value == "udp-multicast") {
+                    config.transport = Transport::UDP_MULTICAST;
+                } else {
                     return std::unexpected(ConfigError::TransportParseError);
                 }
 
-                config.transport = Transport::TCP;
                 parsedTransport = true;
             } else if (option == "--max-quantity") {
                 if (parsedMaxQuantity) {
@@ -223,6 +247,16 @@ namespace slipstream::server {
                 config.max_quantity = quantity;
                 parsedMaxQuantity = true;
 
+            } else if (option == "--md-interface") {
+                if (parsedMdInterface) {
+                    return std::unexpected(ConfigError::InvalidOption);
+                }
+                if (value.empty()) {
+                    return std::unexpected(ConfigError::HostParseError);
+                }
+
+                config.md_interface = value;
+                parsedMdInterface = true;
             } else if (option == "--band-bps" || option == "--participation-cap") {
                 const bool is_band = option == "--band-bps";
                 auto& parsed = is_band ? parsedBand : parsedParticipation;
@@ -257,6 +291,10 @@ namespace slipstream::server {
         if (!parsedSymbol || !parsedWindow || !parsedMdHost || !parsedMdPort ||
             !parsedOeHost || !parsedOePort || !parsedTransport ||
             !parsedBand || !parsedParticipation || !parsedMaxQuantity) {
+            return std::unexpected(ConfigError::InvalidConfigCount);
+        }
+
+        if ((config.transport == Transport::UDP_MULTICAST) != parsedMdInterface) {
             return std::unexpected(ConfigError::InvalidConfigCount);
         }
 

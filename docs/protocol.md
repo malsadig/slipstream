@@ -20,6 +20,8 @@ The body fields below are in wire order. `u32` means an unsigned 32-bit integer 
 - `SessionControl` (type `4`, 9-byte body, 13-byte frame): `ts_ns: u64`, `state: u8`.
 - `NewOrder` (MAOE/1 type `10`, 50-byte body, 54-byte frame): `client_order_id: u64`, `symbol[12]`, `status: char`, `ts_ns: u64`, `trade_id: i64`, `side: char`, `qty: u32`, `limit_px: i64`.
 
+UDP multicast MD adds an eight-byte little-endian sequence prefix to each existing 48-byte Quote frame, making a 56-byte datagram. The four-byte codec header remains inside the Quote frame. TCP and file-mode frames have no sequence prefix.
+
 For a Trade, `aggressor` must be `B` for buy, `S` for sell, or `?` for unknown. SessionControl uses `0` for open, `1` for halt, and `2` for close in order to control the connected data streams.
 
 NewOrder's `status` must be `A` for accepted or `R` for rejected, and its `side` must be `B` for buy or `S` for sell.

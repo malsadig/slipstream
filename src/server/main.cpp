@@ -8,6 +8,8 @@
 #include "slipstream/server/decision_engine.hpp"
 #include "slipstream/server/tcp_order_sink.hpp"
 #include "slipstream/server/execution_report.hpp"
+#include "slipstream/server/latency_samples.hpp"
+#include "slipstream/transport/udp_multicast.hpp"
 
 #include <cerrno>
 #include <stdexcept>
@@ -58,33 +60,47 @@ int main(int argc, char* argv[]) {
                     config->participation_cap_x10000
                 };
 
+            LatencySamples latencies{config->latency_capacity};
+
             AsyncReporter reporter{config->report_capacity, std::cout};
             std::exception_ptr processing_error;
 
             try {
-                auto mdListener = createTcpSocket();
-                bindTcpSocket(mdListener, config->md);
-                listenTcpSocket(mdListener);
+                const bool udp_md = config->transport == Transport::UDP_MULTICAST;
+
+                UniqueFd mdListener;
+                UniqueFd mdConnection;
+
+                if (udp_md) {
+                    mdConnection = slipstream::transport::makeMulticastReceiver(
+                        config->md.host, config->md.port, config->md_interface
+                    );
+                } else {
+                    mdListener = createTcpSocket();
+                    bindTcpSocket(mdListener, config->md);
+                    listenTcpSocket(mdListener);
+                }
 
                 auto oeListener = createTcpSocket();
                 bindTcpSocket(oeListener, config->oe);
                 listenTcpSocket(oeListener);
 
-                std::cerr << "MD listening on "
-                    << config->md.host << ':' << config->md.port << '\n'
-                    << "OE listening on "
-                    << config->oe.host << ':' << config->oe.port << '\n'
-                    << "Waiting for both clients...\n";
-                
-                auto mdConnection = acceptTcpClient(mdListener);
+                // Both MD setup and OE listening have succeeded before readiness.
+                if (udp_md) {
+                    std::cerr << "MD multicast ready; waiting for OE...\n";
+                } else {
+                    std::cerr << "MD listening on "
+                        << config->md.host << ':' << config->md.port << '\n'
+                        << "OE listening on "
+                        << config->oe.host << ':' << config->oe.port << '\n'
+                        << "Waiting for both clients...\n";
 
-                std::cerr << "MD accepted (fd=" << mdConnection.get()
-                    << ")\n";
+                    mdConnection = acceptTcpClient(mdListener);
+                    std::cerr << "MD accepted (fd=" << mdConnection.get() << ")\n";
+                }
 
                 auto oeConnection = acceptTcpClient(oeListener);
-
-                std::cerr << "OE accepted (fd=" << oeConnection.get()
-                    << ")\n";
+                std::cerr << "OE accepted (fd=" << oeConnection.get() << ")\n";
 
                 TcpOrderSink orders{oeConnection.get()};
 
@@ -94,11 +110,14 @@ int main(int argc, char* argv[]) {
                     config->vwap_capacity,
                     &reporter,
                     &decisions,
-                    &orders
+                    &orders,
+                    &latencies
                 };
 
-                runTcpFeeds(mdConnection, oeConnection,
-                    handler, reporter.failureFd(), orders);
+                runFeeds(
+                    mdConnection, oeConnection,
+                    handler, reporter.failureFd(), orders, udp_md
+                );
             } catch (...) {
                 processing_error = std::current_exception();
             }
@@ -113,11 +132,14 @@ int main(int argc, char* argv[]) {
                 throw std::runtime_error("Report printer failed");
             }
 
+            const auto latency_summary = latencies.summarize();
+
             printExecutionReport(
                 std::cout,
                 symbol,
                 decisions,
-                config->participation_cap_x10000
+                config->participation_cap_x10000,
+                latency_summary
             );
 
             std::cerr << "Feeds ended cleanly." << '\n';
@@ -137,9 +159,11 @@ int main(int argc, char* argv[]) {
                 "--participation-cap <decimal> "
                 "--md-host <host> --md-port <port> "
                 "--oe-host <host> --oe-port <port> "
-                "--transport tcp "
+                "--transport <tcp|udp-multicast> "
+                "[--md-interface <local IPv4; required for udp-multicast>] "
                 "[--vwap-capacity <entries>] "
-                "[--report-capacity <entries>]" << '\n';
+                "[--report-capacity <entries>] "
+                "[--latency-capacity <samples>]" << '\n';
             break;
 
         case ConfigError::InvalidOption:
@@ -160,13 +184,13 @@ int main(int argc, char* argv[]) {
             std::cerr << "Report capacity must be a positive integer that fits in std::size_t." << '\n';
             break;
         case ConfigError::HostParseError:
-            std::cerr << "Host must not be empty.\n";
+            std::cerr << "Host/interface must not be empty.\n";
             break;
         case ConfigError::PortParseError:
             std::cerr << "Port must be an integer from 1 to 65535.\n";
             break;
         case ConfigError::TransportParseError:
-            std::cerr << "Transport must be tcp.\n";
+            std::cerr << "Transport must be tcp or udp-multicast.\n";
             break;
         case ConfigError::MaxQuantityParseError:
             std::cerr << "Max quantity must be an integer from 1 to 4294967295.\n";
@@ -179,6 +203,11 @@ int main(int argc, char* argv[]) {
             std::cerr << "Participation cap must be an unsigned decimal from 0 to 1 "
                 "with at most 4 fractional digits.\n";
             break;
+        case ConfigError::LatencyCapacityParseError:
+            std::cerr << "Latency capacity must be a positive integer "
+                "that fits in std::size_t." << '\n';
+            break;
+            
     }
 
     return EXIT_FAILURE;

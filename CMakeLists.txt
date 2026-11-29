@@ -85,3 +85,11 @@ add_test(NAME async_reporter_tests COMMAND async_reporter_tests)
 set_tests_properties(async_reporter_tests PROPERTIES TIMEOUT 10)
 
 target_link_libraries(slipstream PRIVATE Threads::Threads)
+
+add_library(slipstream_udp STATIC
+    src/transport/udp_multicast.cpp
+)
+target_link_libraries(slipstream_udp PUBLIC slipstream_codec)
+
+target_link_libraries(slipstream PRIVATE slipstream_udp)
+target_link_libraries(slipstream_replay PUBLIC slipstream_udp)

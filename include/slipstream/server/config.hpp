@@ -11,7 +11,8 @@ struct EndpointConfig {
 };
 
 enum class Transport {
-    TCP
+    TCP,
+    UDP_MULTICAST
 };
 
 struct ServerConfig {
@@ -26,6 +27,10 @@ struct ServerConfig {
     std::uint32_t max_quantity{};
     std::uint32_t band_bps_x10000{};
     std::uint32_t participation_cap_x10000{};
+
+    std::size_t latency_capacity{65'536};
+
+    std::string md_interface;
 };
 
 enum class ConfigError {
@@ -42,6 +47,7 @@ enum class ConfigError {
     MaxQuantityParseError,
     BandParseError,
     ParticipationCapParseError,
+    LatencyCapacityParseError
 };
 
 namespace slipstream::server {

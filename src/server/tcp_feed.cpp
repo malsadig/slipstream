@@ -1,8 +1,10 @@
 #include "slipstream/server/tcp_feed.hpp"
 #include "slipstream/stream_decoder.hpp"
 #include "slipstream/server/order_sink.hpp"
+#include "slipstream/transport/udp_multicast.hpp"
 
 #include <array>
+#include <limits>
 #include <cerrno>
 #include <cstddef>
 #include <span>
@@ -121,8 +123,9 @@ namespace slipstream::server {
         };
     }
 
-    void runTcpFeeds(const UniqueFd& md, const UniqueFd& oe,
-        IMessageHandler& handler, int failure_fd, IOrderSink& orders) {
+    void runFeeds(const UniqueFd& md, const UniqueFd& oe,
+        IMessageHandler& handler, int failure_fd, IOrderSink& orders,
+        bool udp_md) {
         ConsoleInput console;
 
         std::array<pollfd, 4> sockets {{
@@ -145,6 +148,8 @@ namespace slipstream::server {
         using Clock = std::chrono::steady_clock;
         constexpr auto stale_interval = std::chrono::seconds{5};
         auto next_stale = Clock::now() + stale_interval;
+
+        std::uint64_t last_md_sequence{};
 
         for (;;) {
             const auto now = Clock::now();
@@ -184,13 +189,15 @@ namespace slipstream::server {
                     continue;
                 }
 
+                const bool datagram = udp_md && i == 0;
+
                 ssize_t received;
                 do {
                     received = ::recv(
                         sockets[i].fd,
                         buffer.data(),
                         buffer.size(),
-                        MSG_DONTWAIT
+                        MSG_DONTWAIT | (datagram ? MSG_TRUNC : 0)
                     );
                 } while (received == -1 && errno == EINTR);
 
@@ -207,6 +214,39 @@ namespace slipstream::server {
                         error, std::generic_category(),
                         std::string{names[i]} + " recv"
                     );
+                }
+
+                if (datagram) {
+                    const auto received_at = Clock::now();
+
+                    if (received != static_cast<ssize_t>(
+                            slipstream::transport::kUdpQuoteBytes)) {
+                        fail("MD", "invalid UDP datagram size");
+                    }
+
+                    const auto packet = slipstream::transport::decodeUdpQuote(
+                        std::span<const std::byte>{
+                            buffer.data(), static_cast<std::size_t>(received)
+                        }
+                    );
+
+                    if (last_md_sequence == std::numeric_limits<std::uint64_t>::max()) {
+                        fail("MD", "sequence exhausted");
+                    }
+
+                    const auto expected = last_md_sequence + 1;
+                    if (packet.sequence != expected) {
+                        throw std::runtime_error(
+                            "MD sequence mismatch: expected " + std::to_string(expected) +
+                            ", received " + std::to_string(packet.sequence)
+                        );
+                    }
+
+                    last_md_sequence = packet.sequence;
+                    handler.onMessage(
+                        FeedRole::MarketData, Message{packet.quote}, received_at
+                    );
+                    continue;
                 }
 
                 if (received == 0) {
@@ -230,7 +270,7 @@ namespace slipstream::server {
                         next_stale = received_at + stale_interval;
                     }
 
-                    handler.onMessage(roles[i], message);
+                    handler.onMessage(roles[i], message, received_at);
                 }
 
                 if (result.error != CodecError::NONE) {

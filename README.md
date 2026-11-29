@@ -1,16 +1,16 @@
 # Slipstream
 
-I'm building Slipstream in C++23 to evaluate historical trades for one symbol against a rolling volume-weighted average price (VWAP), with limits on trade size and participation. In this exercise, the quotes come from the market and the trades belong to a single firm. VWAP will be calculated from quotes.
+I'm building Slipstream in C++23 to evaluate historical trades for one symbol against a rolling volume-weighted average price (VWAP), with limits on trade size and participation. In this exercise, the quotes come from the market and the trades belong to a single firm. VWAP is calculated from quotes.
 
-The server will check quotes against VWAP and trades against those quotes, then return an accepted or rejected `NewOrder` response after warm-up. An execution report will show how the accepted trades compared with VWAP.
+The server checks quotes against VWAP and trades against those quotes, then returns an accepted or rejected `NewOrder` response after warm-up. An execution report shows how the accepted trades compared with VWAP.
 
 ## Where it stands
 
-I've implemented the M1 codec and both CSV replay clients. The codec supports `Quote`, `Trade`, `Heartbeat`, `SessionControl`, and `NewOrder`, including frames arriving in chunks. The clients currently read and write files; there is no TCP server or trade decision logic yet.
+The codec supports `Quote`, `Trade`, `Heartbeat`, `SessionControl`, and `NewOrder`, including frames arriving in chunks. Both clients support file and paced network replay. Market data can use TCP or UDP multicast; order entry stays on TCP. The server maintains the selected symbol's L1 book and rolling VWAP, checks price, size and participation, and supports console session controls and OE staleness heartbeats.
 
-- **M2:** TCP server, best bid and ask for the selected symbol, and rolling VWAP.
-- **M3:** Price, size, and participation checks; order responses, session control, heartbeats, and an execution report.
-- **M4:** Measure trade-receive-to-order-send latency at p50, p99, and p99.9. Optionally compare TCP with gRPC or UDP multicast using the same decision code.
+One thread owns the sockets and processes ready inputs through `poll()`. Transport decoding feeds `L1Handler`, which maintains the book and window and invokes the decision engine. Responses go through the TCP order sink. A separate reporting thread prints owning snapshots from a preallocated queue.
+
+Next are the selected stretches: a `perf` profile and flame graph (M5), then A/B multicast feed arbitration (M6).
 
 ## Build and run the tests
 
@@ -19,14 +19,13 @@ You'll need a compiler and standard library that support C++23, along with CMake
 The tests use `assert`, so build in Debug with assertions enabled. Run these from the repo root:
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-cmake --build build --parallel
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug && cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
 ## Run the clients
 
-These commands replay the supplied `QandT.csv` without waiting between rows:
+These commands replay the supplied `QandT.csv` in file mode without waiting between rows:
 
 ```bash
 ./build/md_client QandT.csv build/quotes.bin --no-wait
@@ -35,24 +34,51 @@ These commands replay the supplied `QandT.csv` without waiting between rows:
 
 The full file produces 6,905 quotes and 3,095 trades across all symbols. Each client writes binary frames to its output file and prints the source rows and final count to stderr. Remove `--no-wait` to preserve the timing between CSV rows.
 
-`/dev/null` supplies no order responses. You can replace it with a binary `NewOrder` file, which the order-entry client reads and validates before replaying trades. It doesn't display or act on those responses yet.
+`/dev/null` supplies no order responses. You can replace it with a binary `NewOrder` file, which the order-entry client reads and validates before replaying trades. File mode doesn't display or act on those responses; network mode prints live responses.
+
+For a short end-to-end run through the server and both clients, use the [benchmark commands](docs/benchmark.md#build-and-run). They cover TCP and UDP multicast MD with the same workload and decision code.
 
 ## A few design choices
 
 - The codec reads and writes each field individually, making byte order explicit. Integers are little-endian, and prices use integers scaled by 10,000 so decimal prices can be represented exactly to four places.
-- The stream decoder keeps incomplete frames between calls and returns messages that own their data. Callers can reuse their input buffers, but the decoder copies bytes and allocates through vectors. There are no latency measurements yet.
+- The stream decoder keeps incomplete frames between calls and returns messages that own their data. Callers can reuse their input buffers, but decoded-message batches allocate and the pending-byte buffer can grow. I retained this simple owning decoder, so the whole processing path is not allocation-free. Replay clients also allocate while building per-row log messages.
 - A malformed frame stops the decoder for the rest of its lifetime. It returns any valid messages decoded before the error, but makes no attempt to find the next frame boundary and recover the stream.
+- VWAP follows the brief's worked example: calculate each Quote's `(bid_px * bid_qty + ask_px * ask_qty) / (bid_qty + ask_qty)`, then take the equally weighted mean of retained Quote values. Both divisions truncate toward zero, with signed 128-bit intermediate arithmetic.
+- Only selected-symbol Quotes advance the window, retaining `[t-W, t]` and assuming nondecreasing timestamps. A zero-quantity side disappears; a both-zero Quote advances and evicts without contributing. Warm-up requires ten selected Quote updates observed since startup and one full window of Quote event time. Trades before warm-up or during HALT are suppressed.
+- Participation uses cumulative selected quoted size, including warm-up and HALT updates. Accepted BUY and SELL quantities share the same cap, including the candidate trade. This is a quoted-size proxy for market volume.
+- The VWAP ring, report queue and latency storage are allocated at startup and fail on exhaustion without overwriting. Their capacities are configurable through `--vwap-capacity`, `--report-capacity` and `--latency-capacity` (defaults 4,096, 4,096 and 65,536). VWAP updates are O(1) amortized: one update can evict several expired entries.
 
-The clients accept plain, unquoted CSV and each use their own replay start time. The [replay notes](docs/replay.md) explain timestamps, trade IDs, and the current limitations. The [wire format and codec reference](docs/protocol.md) covers message layouts, and API behavior.
+The clients accept plain, unquoted CSV. File mode uses separate start times; network replay uses a shared future timestamp. The [replay notes](docs/replay.md) explain timing, responses and session controls. The [wire format and codec reference](docs/protocol.md) covers message layouts and API behavior.
+
+## Latency
+
+Recorded on 2026-11-29 with the same Release binaries and input, using 5,000 samples per run:
+
+| Percentile | TCP MD | UDP multicast MD |
+| --- | ---: | ---: |
+| p50 | 44.763 µs | 41.021 µs |
+| p99 | 103.481 µs | 102.127 µs |
+| p99.9 | 153.515 µs | 132.981 µs |
+
+The timer runs from just after Trade receive to completion of the NewOrder send inside the server. That OE path stays on TCP in both runs. Similar timings are expected for this paced workload; one run per mode doesn't establish that transport caused the differences. Receive batching and scheduling may contribute to the tail, but I haven't profiled their contribution. The [benchmark notes](docs/benchmark.md) give the host details, exact interval, results and reproduction commands.
+
+## Known limitations
+
+- The server tracks one symbol and uses the latest processed state, without merging MD and OE by event timestamp.
+- Execution statistics describe accepted historical trades. The optional ExecReport, fill simulation and order-timeout lifecycle are omitted.
+- UDP gaps, duplicates and out-of-order sequences stop the run. Publisher silence or a lost final datagram can go undetected; there is no recovery yet. See the [transport notes](docs/benchmark.md#transport-behavior) for shutdown behavior.
+- OE output backpressure stops the run. Blocked stdout can delay the reporting thread's shutdown.
+- Validation of the supplied long replay covers a bounded prefix, not full-file completion. Short functional replays and both benchmark runs completed.
 
 ## Tests
 
 `codec_tests` checks fixed expected-byte fixtures, round trips, malformed input, and truncated frames. For all five message types, I test every possible two-chunk split, along with one-byte feeds and multiple frames in a single chunk.
 
-`csv_tests` currently checks field splitting only. Full CSV parsing, replay timing, and order-response handling still need automated coverage.
+`csv_tests` checks field splitting. `vwap_tests` covers the worked example, window boundaries, cancellation, arithmetic limits and symbol filtering. `report_queue_tests` and `async_reporter_tests` cover queue ordering/capacity and reporting shutdown/failure. All five existing test targets pass; network behavior was also checked with short functional replays.
 
 ## Where things are
 
 - [Public headers](include/slipstream/) and [codec implementation](src/codec/)
 - [CSV parsing and replay](src/replay/) and [client entry points](src/clients/)
-- [Codec tests](tests/codec/) and [CSV tests](tests/replay/)
+- [Server](src/server/), [server components](include/slipstream/server/) and [UDP transport](src/transport/)
+- [Codec tests](tests/codec/), [CSV tests](tests/replay/) and [server tests](tests/server/)

@@ -15,12 +15,19 @@ int main(int argc, char* argv[]) {
             argc, argv, MessageType::QUOTE
         );
     }
+
+    if (argc >= 3 && std::string_view{argv[2]} == "--udp-multicast") {
+        return slipstream::replay::runUdpReplay(argc, argv);
+    }
+
     if (argc != 3 && (argc != 4 || std::string_view(argv[3]) != "--no-wait")) {
         std::cerr
             << "Usage:\n"
             << "  md_client <input.csv> <output.bin> [--no-wait]\n"
             << "  md_client <input.csv> --tcp <host> <port> "
-            "--start-at-ns <unix-ns>" << '\n';
+            "--start-at-ns <unix-ns>\n"
+            << "  md_client <input.csv> --udp-multicast <group> <port> "
+            "--interface <IPv4> --start-at-ns <unix-ns>\n";
         return 1;
     }
 

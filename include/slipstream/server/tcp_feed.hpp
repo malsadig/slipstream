@@ -5,6 +5,6 @@
 #include "slipstream/server/order_sink.hpp"
 
 namespace slipstream::server {
-    void runTcpFeeds(const UniqueFd& md, const UniqueFd& oe,
-        IMessageHandler& handler, int failure_fd, IOrderSink& orders);
+    void runFeeds(const UniqueFd& md, const UniqueFd& oe,
+        IMessageHandler& handler, int failure_fd, IOrderSink& orders, bool udp_md);
 }
