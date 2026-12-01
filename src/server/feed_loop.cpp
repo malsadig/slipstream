@@ -1,5 +1,6 @@
 #include "feed_loop.hpp"
 #include "slipstream/stream_decoder.hpp"
+#include "trading/l1_handler.hpp"
 #include "trading/order_sink.hpp"
 #include "slipstream/transport/udp_multicast.hpp"
 
@@ -11,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <variant>
 #include <poll.h>
 #include <sys/socket.h>
 
@@ -32,7 +34,7 @@ namespace slipstream::server {
                 return fd_;
             }
 
-            bool consume(short events, IMessageHandler& handler) {
+            bool consume(short events, L1Handler& handler) {
                 if (events & POLLNVAL) {
                     fd_ = -1;
                     return false;
@@ -81,7 +83,7 @@ namespace slipstream::server {
                 return false;
             }
         private:
-            bool finishLine(IMessageHandler& handler) {
+            bool finishLine(L1Handler& handler) {
                 if (overlong_) {
                     used_ = 0;
                     overlong_ = false;
@@ -112,7 +114,7 @@ namespace slipstream::server {
                     return false;
                 }
 
-                handler.onMessage(FeedRole::Console, Message{control});
+                handler.onControl(control);
                 return control.state == SessionState::CLOSE;
             }
 
@@ -124,7 +126,7 @@ namespace slipstream::server {
     }
 
     void runFeeds(const transport::UniqueFd& md, const transport::UniqueFd& oe,
-        IMessageHandler& handler, int failure_fd, IOrderSink& orders,
+        L1Handler& handler, int failure_fd, IOrderSink& orders,
         bool udp_md) {
         ConsoleInput console;
 
@@ -136,10 +138,6 @@ namespace slipstream::server {
         }};
 
         std::array<StreamDecoder, 2> decoders{};
-
-        constexpr std::array roles {
-            FeedRole::MarketData, FeedRole::OrderEntry
-        };
 
         constexpr std::array names{"MD", "OE"};
 
@@ -197,7 +195,8 @@ namespace slipstream::server {
                     continue;
                 }
 
-                const bool datagram = udp_md && i == 0;
+                const bool market_data = i == 0;
+                const bool datagram = udp_md && market_data;
 
                 ssize_t received;
                 do {
@@ -225,8 +224,6 @@ namespace slipstream::server {
                 }
 
                 if (datagram) {
-                    const auto received_at = Clock::now();
-
                     if (received != static_cast<ssize_t>(
                             slipstream::transport::kUdpQuoteBytes)) {
                         fail("MD", "invalid UDP datagram size");
@@ -251,9 +248,7 @@ namespace slipstream::server {
                     }
 
                     last_md_sequence = packet.sequence;
-                    handler.onMessage(
-                        FeedRole::MarketData, Message{packet.quote}, received_at
-                    );
+                    handler.onQuote(packet.quote);
                     continue;
                 }
 
@@ -277,11 +272,21 @@ namespace slipstream::server {
                 );
 
                 for (const auto& message : result.messages) {
-                    if (roles[i] == FeedRole::OrderEntry) {
-                        next_stale = received_at + stale_interval;
+                    if (market_data) {
+                        const auto* quote = std::get_if<Quote>(&message);
+                        if (!quote) {
+                            throw std::runtime_error("MD requires Quote messages");
+                        }
+                        handler.onQuote(*quote);
+                        continue;
                     }
 
-                    handler.onMessage(roles[i], message, received_at);
+                    next_stale = received_at + stale_interval;
+                    if (const auto* trade = std::get_if<Trade>(&message)) {
+                        handler.onTrade(*trade, received_at);
+                    } else if (!std::holds_alternative<Heartbeat>(message)) {
+                        throw std::runtime_error("OE requires Trade or Heartbeat messages");
+                    }
                 }
 
                 if (result.error != CodecError::NONE) {

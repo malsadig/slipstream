@@ -62,9 +62,13 @@ add_executable(csv_tests
 
 target_link_libraries(csv_tests PRIVATE slipstream_replay)
 
+add_executable(replay_tests tests/replay/replay_tests.cpp)
+target_link_libraries(replay_tests PRIVATE slipstream_replay)
+
 enable_testing()
 add_test(NAME codec_tests COMMAND codec_tests)
 add_test(NAME csv_tests COMMAND csv_tests)
+add_test(NAME replay_tests COMMAND replay_tests)
 
 target_link_libraries(slipstream_replay PUBLIC slipstream_codec PRIVATE slipstream_transport)
 
@@ -77,6 +81,10 @@ target_link_libraries(oe_client PRIVATE slipstream_replay)
 add_executable(vwap_tests tests/server/vwap_tests.cpp)
 target_link_libraries(vwap_tests PRIVATE slipstream_server)
 add_test(NAME vwap_tests COMMAND vwap_tests)
+
+add_executable(l1_handler_tests tests/server/l1_handler_tests.cpp)
+target_link_libraries(l1_handler_tests PRIVATE slipstream_server)
+add_test(NAME l1_handler_tests COMMAND l1_handler_tests)
 
 add_executable(report_queue_tests tests/server/report_queue_tests.cpp)
 target_link_libraries(report_queue_tests PRIVATE slipstream_server)

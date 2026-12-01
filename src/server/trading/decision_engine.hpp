@@ -2,6 +2,7 @@
 
 #include "slipstream/messages.hpp"
 #include "trading/l1_book.hpp"
+#include "trading/quote_contribution.hpp"
 
 #include <limits>
 #include <optional>
@@ -22,35 +23,23 @@ namespace slipstream::server {
             }
         }
 
-        void onQuote(const Quote& quote) {
-            const auto added = static_cast<std::uint64_t>(quote.bid_qty) + quote.ask_qty;
-
-            if (added > std::numeric_limits<std::uint64_t>::max() - market_qty_) {
+        void onQuote(const QuoteContribution& contribution) {
+            if (contribution.total_qty > std::numeric_limits<std::uint64_t>::max() - market_qty_) {
                 throw std::overflow_error("Cumulative quoted quantity overflow");
             }
 
-            market_qty_ += added;
-
-            if (added != 0) {
-                const Wide numerator =
-                    static_cast<Wide>(quote.bid_px) * quote.bid_qty
-                    + static_cast<Wide>(quote.ask_px) * quote.ask_qty;
-
-                session_sum_ += numerator / static_cast<Wide>(added);
+            market_qty_ += contribution.total_qty;
+            if (contribution.price) {
+                session_sum_ += *contribution.price;
                 ++session_count_;
             }
         }
 
-        [[nodiscard]] std::optional<OrderStatus> decide(
+        [[nodiscard]] OrderStatus decide(
             const Trade& trade,
             const L1Book& book,
-            std::optional<std::int64_t> vwap,
-            bool enabled
+            std::optional<std::int64_t> vwap
         ) {
-            if (!enabled) {
-                return std::nullopt;
-            }
-
             if (trade.aggressor != Aggressor::BUY && trade.aggressor != Aggressor::SELL) {
                 throw std::runtime_error("Cannot decide a trade without a BUY or SELL aggressor");
             }

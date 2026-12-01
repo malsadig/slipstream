@@ -14,9 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
-#include <ostream>
 #include <stdexcept>
-#include <streambuf>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -39,85 +37,23 @@ namespace slipstream::replay {
             return value;
         }
 
-        class SocketBuffer final : public std::streambuf {
-        public:
-            explicit SocketBuffer(int fd) : fd_(fd) {}
-        protected:
-            std::streamsize xsputn(const char* data, std::streamsize count) override {
-                std::streamsize sent{0};
-
-                while (sent < count) {
-                    const auto result = ::send(
-                        fd_,
-                        data + sent,
-                        static_cast<std::size_t>(count - sent),
-                        MSG_NOSIGNAL
-                    );
-
-                    if (result > 0) {
-                        sent += result;
-                        continue;
-                    }
-
-                    if (result == -1) {
-                        const int error = errno;
-                        if (error == EINTR) {
-                            continue;
-                        }
-
-                        throw std::system_error(error, std::generic_category(), "TCP send");
-                    }
-
+        void sendTcpFrame(int fd, std::span<const std::byte> frame) {
+            while (!frame.empty()) {
+                const auto sent = ::send(fd, frame.data(), frame.size(), MSG_NOSIGNAL);
+                if (sent > 0) {
+                    frame = frame.subspan(static_cast<std::size_t>(sent));
+                    continue;
+                }
+                if (sent == 0) {
                     throw std::runtime_error("TCP send made no progress");
                 }
 
-                return sent;
-            }
-            int sync() override {
-                return 0;
-            }
-        private:
-            int fd_;
-        };
-
-        class DatagramBuffer final : public std::streambuf {
-        public:
-            explicit DatagramBuffer(int fd) : fd_(fd) {}
-
-        protected:
-            std::streamsize xsputn(
-                const char* data, std::streamsize count
-            ) override {
-                if (count != static_cast<std::streamsize>(kQuoteWireSize)) {
-                    throw std::runtime_error(
-                        "UDP replay expects one complete Quote per write"
-                    );
+                const int error = errno;
+                if (error != EINTR) {
+                    throw std::system_error(error, std::generic_category(), "TCP send");
                 }
-                if (sequence_ == std::numeric_limits<std::uint64_t>::max()) {
-                    throw std::runtime_error("UDP sequence exhausted");
-                }
-
-                slipstream::transport::sendUdpQuote(
-                    fd_,
-                    sequence_ + 1,
-                    std::span<const std::byte>{
-                        reinterpret_cast<const std::byte*>(data),
-                        static_cast<std::size_t>(count)
-                    }
-                );
-
-                ++sequence_;
-                return count;
             }
-
-            int sync() override {
-                return 0;
-            }
-
-        private:
-            int fd_;
-            std::uint64_t sequence_{};
-        };
+        }
     }
 
     static int runNetworkReplay(int argc, char* argv[], MessageType selection, bool udp) {
@@ -189,13 +125,22 @@ namespace slipstream::replay {
                 );
             }
 
-            SocketBuffer tcp_buffer{connection.get()};
-            DatagramBuffer udp_buffer{connection.get()};
-            std::ostream output{
-                udp ? static_cast<std::streambuf*>(&udp_buffer)
-                    : static_cast<std::streambuf*>(&tcp_buffer)
-            };
-            output.exceptions(std::ios::badbit | std::ios::failbit);
+            FrameWriter writeFrame;
+            if (udp) {
+                writeFrame = [fd = connection.get(), sequence = std::uint64_t{}](
+                    std::span<const std::byte> frame
+                ) mutable {
+                    if (sequence == std::numeric_limits<std::uint64_t>::max()) {
+                        throw std::runtime_error("UDP sequence exhausted");
+                    }
+                    slipstream::transport::sendUdpQuote(fd, sequence + 1, frame);
+                    ++sequence;
+                };
+            } else {
+                writeFrame = [fd = connection.get()](std::span<const std::byte> frame) {
+                    sendTcpFrame(fd, frame);
+                };
+            }
 
             std::size_t emitted{};
 
@@ -203,7 +148,7 @@ namespace slipstream::replay {
                 TcpResponseReader responses{connection.get()};
 
                 emitted = replayRows(
-                    rows, selection, output, start, true,
+                    rows, offsets, selection, writeFrame, start, true,
                     [&responses](std::chrono::steady_clock::time_point deadline) {
                         return responses.waitUntil(deadline);
                     }
@@ -211,7 +156,7 @@ namespace slipstream::replay {
 
                 responses.finish();
             } else {
-                emitted = replayRows(rows, selection, output, start, true);
+                emitted = replayRows(rows, offsets, selection, writeFrame, start, true);
             }
 
             std::cerr << "Sent " << emitted

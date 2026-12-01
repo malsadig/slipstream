@@ -1,7 +1,5 @@
 #pragma once
 
-#include "slipstream/messages.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -31,9 +29,9 @@ namespace slipstream::server {
         }
 
         // amortized O(1) since 1 quote can evict multiple old quotes
-        void onQuote(const Quote& quote) {
-            if (quote.ts_ns >= window_ns_) {
-                const auto cutoff = quote.ts_ns - window_ns_;
+        void onQuote(std::uint64_t ts_ns, std::optional<std::int64_t> price) {
+            if (ts_ns >= window_ns_) {
+                const auto cutoff = ts_ns - window_ns_;
 
                 // remove all entries outside the window
                 while (size_ != 0 && entries_[head_].ts_ns < cutoff) {
@@ -43,9 +41,7 @@ namespace slipstream::server {
                 }
             }
 
-            const std::uint64_t total_qty = static_cast<std::uint64_t>(quote.bid_qty) + quote.ask_qty;
-
-            if (total_qty == 0) {
+            if (!price) {
                 return;
             }
 
@@ -53,16 +49,9 @@ namespace slipstream::server {
                 throw std::runtime_error("VWAP capacity exceeded");
             }
 
-            const Wide numerator = static_cast<Wide>(quote.bid_px) * quote.bid_qty
-                + static_cast<Wide>(quote.ask_px) * quote.ask_qty;
-
-            const auto quote_value = static_cast<std::int64_t>(
-                numerator / static_cast<Wide>(total_qty)
-            );
-
-            entries_[tail_] = Entry {quote.ts_ns, quote_value};
+            entries_[tail_] = Entry {ts_ns, *price};
             tail_ = next(tail_);
-            sum_ += quote_value;
+            sum_ += *price;
             ++size_;
         }
 

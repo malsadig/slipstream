@@ -1,4 +1,3 @@
-#include "message_handler.hpp"
 #include "config.hpp"
 #include "slipstream/transport/unique_fd.hpp"
 #include "slipstream/transport/tcp_socket.hpp"
@@ -109,10 +108,10 @@ int main(int argc, char* argv[]) {
                     symbol,
                     config->vwap_window_ns,
                     config->vwap_capacity,
-                    &reporter,
-                    &decisions,
-                    &orders,
-                    &latencies
+                    reporter,
+                    decisions,
+                    orders,
+                    latencies
                 };
 
                 runFeeds(

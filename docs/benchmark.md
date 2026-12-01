@@ -46,7 +46,7 @@ Every 100-unit trade is accepted and every 101-unit trade fails `--max-quantity`
 
 In TCP mode, MD and OE use separate stream connections carrying raw 4-byte-header frames. A clean frame-aligned EOF on either socket ends the server loop and closes the remaining socket.
 
-In UDP multicast mode, only the MD leg changes. Each datagram is 56 bytes: an 8-byte little-endian sequence number (starting at 1 across all symbols) followed by the 48-byte `Quote` frame. `runFeeds` validates the datagram length and strict sequence continuity before passing the decoded `Quote` into the same `IMessageHandler` used by TCP. Any gap, duplicate, or out-of-order sequence aborts the run before touching book or VWAP state. Normal UDP runs end on OE EOF or console `CLOSE`; there is no end-of-stream datagram or MD silence timer, so a dropped final packet or silent publisher is caught externally via the quote count check rather than in-band.
+In UDP multicast mode, only the MD leg changes. Each datagram is 56 bytes: an 8-byte little-endian sequence number (starting at 1 across all symbols) followed by the 48-byte `Quote` frame. `runFeeds` validates the datagram length and strict sequence continuity before calling `L1Handler::onQuote`, the same entry point used by TCP. Any gap, duplicate, or out-of-order sequence aborts the run before touching book or VWAP state. Normal UDP runs end on OE EOF or console `CLOSE`; there is no end-of-stream datagram or MD silence timer, so a dropped final packet or silent publisher is caught externally via the quote count check rather than in-band.
 
 ## What the timer measures
 

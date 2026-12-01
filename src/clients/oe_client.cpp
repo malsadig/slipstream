@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
 
         const auto rows = slipstream::replay::readCsvRows(input);
 
-        const auto orders = slipstream::replay::readNewOrders(responses);
+        slipstream::replay::validateNewOrders(responses);
 
         std::ofstream output(argv[2], std::ios::binary);
 

@@ -17,14 +17,16 @@ namespace slipstream::replay {
             return offsets;
         }
 
-        std::uint64_t origin = parseTimeOfDayNs(rows[0].fields[0], rows[0].line_number);
-
+        const auto& first = rows.front();
+        const auto origin = parseTimeOfDayNs(first.fields[0], first.line_number);
         offsets.reserve(rows.size());
+        offsets.push_back(0);
 
         std::uint64_t prevTimestamp = origin;
 
-        for (const auto& row : rows) {
-            std::uint64_t timestamp = parseTimeOfDayNs(row.fields[0], row.line_number);
+        for (std::size_t i = 1; i < rows.size(); ++i) {
+            const auto& row = rows[i];
+            const auto timestamp = parseTimeOfDayNs(row.fields[0], row.line_number);
             if (timestamp < prevTimestamp) {
                 throw std::runtime_error("Timestamp is smaller than prev timestamp on line " + std::to_string(row.line_number));
             }
@@ -35,14 +37,16 @@ namespace slipstream::replay {
         return offsets;
     }
 
-    std::size_t replayRows(const std::vector<CsvRow>& rows, MessageType selection, 
-        std::ostream& output, std::chrono::system_clock::time_point replay_start,
-        bool paced, const ReplayWait& wait) {
+    std::size_t replayRows(const std::vector<CsvRow>& rows, std::span<const std::uint64_t> offsets,
+        MessageType selection, const FrameWriter& write_frame,
+        std::chrono::system_clock::time_point replay_start, bool paced, const ReplayWait& wait) {
         if (selection != MessageType::QUOTE && selection != MessageType::TRADE) {
             throw std::runtime_error("Selection must be of type QUOTE or TRADE.");
         }
 
-        auto offsets = replayOffsetsNs(rows);
+        if (offsets.size() != rows.size()) {
+            throw std::invalid_argument("Replay requires one timestamp offset per CSV row.");
+        }
 
         const auto start_count = std::chrono::duration_cast<std::chrono::nanoseconds>(
             replay_start.time_since_epoch()
@@ -112,22 +116,8 @@ namespace slipstream::replay {
                 break;
             }
 
-            output.write(
-                reinterpret_cast<const char*>(buffer.data()),
-                static_cast<std::streamsize>(result.bytes_written)
-            );
-
-            if (paced) {
-                output.flush();
-            }
-
-            if (!output) {
-                throw std::runtime_error("Error emitting row #" + std::to_string(idx));
-            } else {
-                ++emittedFrames;
-            }
-
-            // TODO: Remove the following when slipstream server is implemented
+            write_frame(std::span<const std::byte>{buffer}.first(result.bytes_written));
+            ++emittedFrames;
 
             std::string line = selection == MessageType::QUOTE ? "[MD]" : "[OE]";
 
@@ -158,17 +148,36 @@ namespace slipstream::replay {
             );
         }
 
+        return emittedFrames;
+    }
+
+    std::size_t replayRows(const std::vector<CsvRow>& rows, MessageType selection,
+        std::ostream& output, std::chrono::system_clock::time_point replay_start,
+        bool paced, const ReplayWait& wait) {
+        const auto offsets = replayOffsetsNs(rows);
+        const auto write_frame = [&](std::span<const std::byte> frame) {
+            output.write(reinterpret_cast<const char*>(frame.data()),
+                static_cast<std::streamsize>(frame.size()));
+            if (paced) {
+                output.flush();
+            }
+            if (!output) {
+                throw std::runtime_error("Error writing replay frame.");
+            }
+        };
+
+        const auto emitted = replayRows(rows, offsets, selection, write_frame, replay_start, paced, wait);
         output.flush();
         if (!output) {
             throw std::runtime_error("Error in output after loop.");
         }
 
-        return emittedFrames;
+        return emitted;
     }
 
-    std::vector<NewOrder> readNewOrders(std::istream& input) {
+    void validateNewOrders(std::istream& input) {
         StreamDecoder decoder{};
-        std::vector<NewOrder> newOrders{};
+        StreamDecodeResult result{};
         std::array<std::byte, 64> buffer{};
 
         while (input) {
@@ -179,21 +188,19 @@ namespace slipstream::replay {
             const auto count = input.gcount();
 
             if (count > 0) {
-                auto result = decoder.feed(
+                decoder.feed(
                     std::span<const std::byte>{buffer}.first(
                         static_cast<std::size_t>(count)
-                    )
+                    ),
+                    result
                 );
 
                 if (result.error != CodecError::NONE) {
                     throw std::runtime_error("Decoder error.");
                 }
 
-                for (auto& message : result.messages) {
-                    const NewOrder* newOrder = std::get_if<NewOrder>(&message);
-                    if (newOrder != nullptr) {
-                        newOrders.push_back(*newOrder);
-                    } else {
+                for (const auto& message : result.messages) {
+                    if (!std::holds_alternative<NewOrder>(message)) {
                         throw std::runtime_error("Expected a NewOrder response.");
                     }
                 }
@@ -207,7 +214,5 @@ namespace slipstream::replay {
         if (decoder.finish() != CodecError::NONE) {
             throw std::runtime_error("Error with decoder finish");
         }
-
-        return newOrders;
     }
 }
