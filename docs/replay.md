@@ -1,31 +1,59 @@
-# CSV replay
+# CSV replay and session controls
 
 [Back to the README](../README.md)
 
-The market-data client emits `Quote` frames for every quote row, and the order-entry client emits `Trade` frames for every trade row. Both replay all symbols in the file. The server filters for the configured symbol.
+`md_client` emits `Quote` frames for every quote row in the input CSV, and `oe_client` emits `Trade` frames for every trade row. Both clients replay all symbols in the file; `slipstream` filters for `--symbol`.
 
-## CSV input
+## Live network replay.
 
-The reader accepts plain, unquoted CSV with the same ten-column header as `QandT.csv`. It skips empty lines and lines starting with `#`, including the descriptions above the header. The whole file is loaded into memory before replay.
+Start `slipstream` first in one terminal:
 
-Prices are parsed directly into signed integers scaled by 10,000, with at most four decimal places. Symbols must be 1–12 bytes and are null-padded when shorter than 12 bytes. Timestamps use `HH:MM:SS.mmm` and must be nondecreasing across all data rows; a replay cannot cross midnight.
+```bash
+./build-release/slipstream \
+    --symbol SYNTH1 --vwap-window-ms 30000 --max-quantity 500 \
+    --band-bps 25.5 --participation-cap 0.15 \
+    --md-host 127.0.0.1 --md-port 14200 \
+    --oe-host 127.0.0.1 --oe-port 14300 \
+    --transport tcp
+```
 
-## Timing and IDs
+Then launch both clients in a second terminal with a shared future Unix-epoch nanosecond start time:
 
-Each row's offset is measured from the first data row in the full CSV, before selecting quotes or trades. Message timestamps are the replay start time since the Unix epoch plus that offset. Trade IDs are one-based positions among all data rows, including quotes; comments and the header do not count.
+```bash
+start_ns=$(($(date +%s%N) + 2000000000))
+./build-release/md_client QandT.csv --tcp 127.0.0.1 14200 --start-at-ns "$start_ns" &
+./build-release/oe_client QandT.csv --tcp 127.0.0.1 14300 --start-at-ns "$start_ns"
+```
 
-Pacing uses a steady clock and each row's offset. In file mode, each client establishes its own startup time; `--no-wait` skips the waits without changing the timestamp calculation. Network mode requires the same future `--start-at-ns` value for both clients and is always paced, including UDP multicast MD. During normal paced replay, both clients wait through the full CSV timeline, including rows of the other type. OE can finish earlier on server EOF or `CLOSE`.
+For UDP multicast market data, pass `--transport udp-multicast --md-host 239.255.0.1 --md-interface 127.0.0.1` to `slipstream` and run `md_client QandT.csv --udp-multicast 239.255.0.1 14200 --interface 127.0.0.1 --start-at-ns "$start_ns"`, keeping `oe_client` on TCP. For an automated ~12-second end-to-end run over either transport, use the [benchmark commands](benchmark.md#build-and-run).
 
-## Output and responses
+During network replay, `oe_client` pumps incoming `NewOrder`, `SessionControl`, and `Heartbeat` frames while waiting between scheduled sends and prints them to `stdout`. Source-row logs and final frame counts go to `stderr`.
 
-In file mode, the clients write binary frames to the supplied output paths. TCP mode uses `<input.csv> --tcp <host> <port> --start-at-ns <unix-ns>` and sends frames to the corresponding server port; start the server first. Source-row logs and the final emitted count go to stderr. The supplied file produces 6,905 quotes and 3,095 trades.
+## Offline file mode
 
-MD also accepts `<input.csv> --udp-multicast <group> <port> --interface <IPv4> --start-at-ns <unix-ns>`. OE stays on TCP. The [benchmark commands](benchmark.md#build-and-run) start the server and both clients for either transport.
+Both clients can also write raw frames directly to disk without a running server:
 
-In file mode, the order-entry client reads and validates its entire response file before replaying trades. That file must contain only complete `NewOrder` frames; `/dev/null` provides an empty response stream. Decoded responses are stored in memory but are not displayed or used to change replay behavior. TCP mode instead receives and prints live `NewOrder`, `SessionControl` and `Heartbeat` messages, pumping responses during paced waits and finishing on server EOF or `CLOSE`.
+```bash
+./build/md_client QandT.csv build/quotes.bin --no-wait
+./build/oe_client QandT.csv build/trades.bin /dev/null --no-wait
+```
 
-## Session and shutdown
+`QandT.csv` contains 6,905 quotes and 3,095 trades across five symbols (`SYNTH1`-`SYNTH5`). Removing `--no-wait` preserves wall-clock pacing between rows without changing encoded `ts_ns` values. In file mode, `oe_client` reads and validates its third argument as a stream of `NewOrder` frames before replaying trades (`/dev/null` supplies an empty stream).
 
-The server console accepts `HALT`, `OPEN` and `CLOSE`, sending the corresponding SessionControl to OE. HALT suppresses decisions while Quotes keep updating the book and VWAP; OPEN resumes decisions; CLOSE ends the session and drains pending reports. After five seconds without a complete valid OE message, the server prints a staleness warning and sends a Heartbeat, repeating every five seconds while idle. Any valid OE message resets that interval, including another symbol's Trade.
+## CSV format, timing, and IDs
 
-With TCP MD, the first frame-aligned EOF on either feed ends the server run and closes the survivor. With UDP MD, normal completion uses OE EOF or console CLOSE. A shared replay start and quiet tail do not acknowledge final dispatch on both feeds; the benchmark checks actual output counts. The [transport notes](benchmark.md#transport-behavior) describe UDP sequence checks and delivery limits.
+- **Input rules:** Plain, unquoted CSV matching the 10-column header in `QandT.csv` (`Timestamp,Type,Symbol,BidPrice,BidQty,AskPrice,AskQty,Price,Qty,Aggressor`). Blank lines and `#` comment lines are skipped, and the full file is loaded into memory before replay starts.
+- **Field parsing:** Decimal prices with up to four fractional digits are parsed directly into `int64_t` values scaled by `10,000`. Symbols must be 1-12 bytes (null-padded to 12). Timestamps use `HH:MM:SS.mmm` and must be nondecreasing within a single day (no midnight rollover).
+- **Offsets and IDs:** Row offsets are measured relative to the first data row in the file before splitting quotes and trades. Encoded `ts_ns` equals the run's start timestamp plus that offset, and `Trade.id` is the 1-based data-row index across the combined CSV (excluding comments and header). Both clients pace against a steady clock through the full CSV timeline.
+
+## Session controls and shutdown
+
+Typing commands into `slipstream`'s `stdin` sends a `SessionControl` frame to `oe_client`:
+
+- `HALT`: suppresses order decisions while quotes continue updating the L1 book and rolling VWAP.
+- `OPEN`: resumes order decisions after a halt.
+- `CLOSE`: sends `CLOSE` to `oe_client`, drains queued reports, prints the execution summary, and exits cleanly.
+
+If 5 seconds pass without a complete valid message on the OE socket, `slipstream` logs a staleness warning to `stderr` and sends a `Heartbeat` frame to `oe_client`, repeating every 5 seconds while idle (any valid OE frame, including non-selected symbols, resets the timer).
+
+With TCP market data, a frame-aligned EOF on either client socket ends the session and closes the other connection. With UDP multicast market data, normal completion waits for OE EOF or console `CLOSE`; see [transport behavior](benchmark.md#transport-behavior) for sequence checking and delivery details.

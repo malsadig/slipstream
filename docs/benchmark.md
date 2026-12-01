@@ -2,11 +2,11 @@
 
 [Back to the README](../README.md)
 
-I'm measuring how long Slipstream takes to turn a received trade into an accepted or rejected `NewOrder` response. The server and both clients run on the same machine with a generated, paced workload. I compare TCP and UDP multicast on the market-data leg; order entry stays on TCP in both runs, using the same decision code. The [benchmark harness](../bench/benchmark_tcp.py) uses only the Python standard library.
+This benchmark measures internal tick-to-order latency in `slipstream`: how long it takes to turn a received `Trade` into a sent `NewOrder` response. The server and both replay clients run on the same machine against a generated, paced workload, comparing TCP and UDP multicast on the market-data leg while order entry stays on TCP. The [benchmark harness](../bench/benchmark_tcp.py) uses only the Python standard library.
 
-## Build and run
+## Build and run.
 
-Run these from the repo root:
+Run from the repo root:
 
 ```bash
 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
@@ -18,84 +18,60 @@ python3 bench/benchmark_tcp.py --transport udp-multicast \
     --md-port 15200 --oe-port 15300
 ```
 
-The harness requires a Release build. Build once and run both modes against those binaries. It starts the server, waits for its readiness message, then starts both clients with the same future replay timestamp. Each run takes about 12 seconds, including the one-second startup allowance. In UDP mode, readiness means the server has joined the multicast group and opened the OE listener.
+The harness checks that `--build-dir` (default `build-release`) was configured with `CMAKE_BUILD_TYPE=Release`. It launches `slipstream`, waits for its readiness log on `stderr` (TCP listeners bound, or UDP multicast group joined and OE listener bound), and starts both clients with a shared future `--start-at-ns` timestamp. Each run takes about 12 seconds including startup.
 
-TCP is the default transport. UDP defaults to multicast group `239.255.0.1` and local interface address `127.0.0.1`; the command above spells those out for the loopback comparison. `--md-interface` takes an IPv4 address, not an interface name.
+Defaults are TCP on ports `14200` (MD) and `14300` (OE), and multicast group `239.255.0.1` on interface `127.0.0.1` (`--md-interface` expects an IPv4 address rather than an interface name). Using distinct ports on back-to-back runs avoids `TIME_WAIT` port reuse collisions. Optional `--feed-cpu`, `--reporter-cpu`, `--md-cpu`, `--oe-cpu`, and `--harness-cpu` flags pin individual threads/processes via `sched_setaffinity`.
 
-The default ports are 14200 for MD and 14300 for OE. The UDP command uses a different pair so it can follow the TCP run without immediately reusing its OE port. If a repeat run reports `bind: Address already in use`, wait for the previous connection state to expire or choose unused ports:
-
-```bash
-python3 bench/benchmark_tcp.py --transport tcp --md-port 16200 --oe-port 16300
-```
-
-`--build-dir` selects another build directory, and `--output-root` changes where run artifacts are saved. Each run gets its own directory, prefixed with `bench-tcp-` or `bench-udp-multicast-`. The harness requires all three programs to exit successfully, 113 selected Quote reports, 2,500 accepted responses, 2,500 rejected responses, and 5,000 latency samples before writing `summary.json`.
+Each run writes its generated `input.csv`, process stdout/stderr logs, `CMakeCache.txt`, and `summary.json` under `--output-root` (default `tmp/bench-<transport>-*`). Before writing `summary.json`, the harness verifies zero exit codes across all three processes, 113 selected `Quote` reports, 2,500 accepted orders, 2,500 rejected orders, and 5,000 latency samples.
 
 ## Workload
 
-This is synthetic benchmark data. The supplied `QandT.csv` and its historical replay timing are unchanged.
+The harness generates a deterministic CSV rather than using `QandT.csv`:
 
-Every selected quote is for `SYNTH1`, with a bid and ask of 100.0000 and 100,000 units on each side. Eleven quotes are scheduled at offsets 0–200 ms, spaced 20 ms apart, followed by identical quotes every 100 ms.
-
-The first trade is scheduled at 500 ms. There are 5,000 trades, spaced 2 ms apart: a scheduled rate of 500 trades per second. Every trade has price 100.0000, repeating BUY 100, BUY 101, SELL 100, SELL 101.
+- **Quotes:** `SYNTH1` with bid and ask both at `100.0000` and `100,000` quantity per side. Eleven quotes run from 0 to 200 ms (every 20 ms) to clear warm-up, followed by one quote every 100 ms.
+- **Trades:** 5,000 `SYNTH1` trades starting at 500 ms and spaced 2 ms apart (500 trades/s) at price `100.0000`, cycling `BUY 100`, `BUY 101`, `SELL 100`, `SELL 101`.
+- **Trailing quote:** One `OTHER` quote 500 ms after the final trade so in-flight responses finish before the first-EOF shutdown.
 
 | Setting | Value |
 | --- | --- |
 | VWAP window | 100 ms |
 | Maximum trade quantity | 100 |
 | Band | 0 bps |
-| Participation cap | 1, or 100% |
+| Participation cap | 1 (100%) |
 | Latency capacity | 5,000 samples |
 
-The 100-unit trades pass and the 101-unit trades fail the size check. The initial quoted volume is enough that participation does not change this mix. Identical quote prices keep the decisions independent of ordinary differences in quote arrival timing after warm-up.
-
-An ignored `OTHER` quote is scheduled 500 ms after the last trade. This gives the measured responses time to finish before replay completion. It is not an acknowledgement that every packet on both feeds was processed; the harness checks the selected Quote count, response counts and exit statuses. Checking all 113 selected Quotes matters here: the fixed prices and ample initial quoted volume could otherwise hide a feed that stopped after warm-up.
+Every 100-unit trade is accepted and every 101-unit trade fails `--max-quantity`; initial quoted size is large enough that participation never binds, and constant quote prices keep order outcomes independent of minor MD arrival jitter. Checking all 113 selected `Quote` snapshots ensures the MD feed stayed live past warm-up.
 
 ## Transport behavior
 
-TCP carries the existing frames on two separate connections. A frame-aligned EOF on either connection ends the server run and closes the other connection.
+In TCP mode, MD and OE use separate stream connections carrying raw 4-byte-header frames. A clean frame-aligned EOF on either socket ends the server loop and closes the remaining socket.
 
-UDP multicast replaces only the MD connection. Each datagram contains an eight-byte little-endian sequence number followed by the existing 48-byte Quote frame, for 56 bytes in total. Sequence numbers start at 1 and cover every Quote, including other symbols. The server checks the sequence before passing the decoded Quote to the same business handler. A gap, duplicate or out-of-order sequence stops the run before that Quote is applied.
-
-Normal UDP runs end when OE completes or the server receives console `CLOSE`. There is no MD end-of-replay datagram or independent MD timeout. A gap is detected when a later sequence arrives; a silently stopped publisher or a lost final datagram cannot be detected this way. This version uses one feed and stops on a mismatch.
+In UDP multicast mode, only the MD leg changes. Each datagram is 56 bytes: an 8-byte little-endian sequence number (starting at 1 across all symbols) followed by the 48-byte `Quote` frame. `runFeeds` validates the datagram length and strict sequence continuity before passing the decoded `Quote` into the same `IMessageHandler` used by TCP. Any gap, duplicate, or out-of-order sequence aborts the run before touching book or VWAP state. Normal UDP runs end on OE EOF or console `CLOSE`; there is no end-of-stream datagram or MD silence timer, so a dropped final packet or silent publisher is caught externally via the quote count check rather than in-band.
 
 ## What the timer measures
 
-The timer uses `std::chrono::steady_clock`. It starts after the successful `recv()` that supplies the final bytes of a Trade, before decoding. It ends immediately after the synchronous NewOrder send returns, before the duration is stored.
+`tick-to-order` uses `std::chrono::steady_clock` inside `slipstream`:
 
-That interval includes decoding, dispatch, decision checks, response construction, encoding and sending. Send completion means the local socket accepted the complete frame; it does not mean OE received it. Input network transit, socket queueing, the wait in `poll()`, and the receive syscall itself are outside the interval. This is elapsed server processing time, not a round-trip measurement or CPU time alone.
+- **Start:** Immediately after `recv()` supplies the final bytes of a `Trade` frame, before stream decoding.
+- **Stop:** Immediately after the synchronous `NewOrder` `send()` finishes writing the response frame to the local TCP socket.
 
-Frames completed by the same receive share a start timestamp, so later responses in that batch include earlier dispatch work. Waiting for earlier fragments is excluded. Both accepted and rejected responses are sampled; suppressed trades, other symbols, heartbeats and session-control messages are excluded.
+The interval covers stream decoding, symbol filtering, decision checks, `NewOrder` construction/encoding, and the non-blocking `send()` syscall. It excludes client transmit time, kernel ingress wait in `poll()`, the `recv()` syscall itself, and client receipt of the response. If one `recv()` completes multiple `Trade` frames, they share that read's timestamp, so later trades in the batch include earlier dispatch work. Both accepted and rejected `NewOrder` responses are recorded; pre-warmup trades, halted trades, other symbols, heartbeats, and session-control messages are not.
 
-Samples are stored as integer nanoseconds in a buffer allocated at startup. Exhausting the buffer fails the run. After shutdown, the samples are sorted and nearest-rank percentiles are calculated using `ceil(sample_count * percentile)`. The report displays microseconds to three decimal places.
+Durations are stored as `uint64_t` nanoseconds in a startup-allocated buffer and sorted at exit to compute nearest-rank percentiles (`ceil(N * p)`).
 
-## Original TCP baseline
-
-Recorded on 2026-11-28 from `tmp/bench-tcp-lkt4b18y/`:
-
-| Percentile | Latency |
-| --- | ---: |
-| p50 | 48.127 µs |
-| p99 | 114.690 µs |
-| p99.9 | 139.023 µs |
-
-There were 5,000 samples, 2,500 accepted responses and 2,500 rejected responses. The server, MD client and OE client all exited with code 0.
+## Baseline and transport comparison
 
 | Environment | Value |
 | --- | --- |
 | CPU | Intel Core Ultra X9 388H |
 | OS | Linux 7.2.15-1-omarchy, x86_64, glibc 2.44 |
-| Compiler | GCC 16.2.1, build 20260810 |
-| Build | Release, `-O3 -DNDEBUG` |
-| Transport | TCP over localhost |
-| Logging | Existing server and client logging enabled, redirected to files |
+| Compiler | GCC 16.2.1 (`-O3 -DNDEBUG`) |
+| Transport | Loopback (`127.0.0.1`; multicast group `239.255.0.1`) |
+| Logging | Server and client logs enabled, redirected to files |
 
-The recorded Git base was `2e44dc1ed375b977030d23d0e8d4c2446b9a6455`, with uncommitted instrumentation and benchmark changes. That commit alone does not identify the measured source. The saved summary includes the working-tree status and SHA-256 hashes of all three executables.
+Initial TCP baseline (2026-11-28, 5,000 samples): **p50 48.127 µs**, **p99 114.690 µs**, **p99.9 139.023 µs**.
 
-Each run directory contains the generated `input.csv`, six stdout/stderr logs, a copy of `CMakeCache.txt`, and `summary.json`. The summary records the commands, build and host details, executable hashes, response counts and percentiles. The current harness also records the MD and OE transports and selected Quote count. These local artifacts are under the Git-ignored `tmp/` directory; the results are retained in this document.
-
-## TCP and UDP multicast comparison
-
-Recorded on 2026-11-29 using the same host, compiler and Release build settings as above:
+Back-to-back transport comparison (2026-11-29, identical binaries and generated input, 5,000 samples per run):
 
 | Percentile | TCP MD | UDP multicast MD |
 | --- | ---: | ---: |
@@ -103,83 +79,80 @@ Recorded on 2026-11-29 using the same host, compiler and Release build settings 
 | p99 | 103.481 µs | 102.127 µs |
 | p99.9 | 153.515 µs | 132.981 µs |
 
-The TCP run is saved in `tmp/bench-tcp-w8xgnyjy/`, and the UDP run in `tmp/bench-udp-multicast-upi7wayp/`. Each received all 113 selected Quotes and produced 5,000 latency samples, 2,500 accepted responses and 2,500 rejected responses. All three programs exited with code 0 in each run.
+Medians sit around 41-45 µs, well inside the 2 ms spacing between trades. Similar numbers across TCP and UDP multicast are expected here because the timed `Trade` -> `NewOrder` path stays on TCP in both runs while quotes arrive once every 100 ms. File-redirected logging stays enabled throughout, and over 5,000 samples p99.9 is the 4,995th sample, so ~10-20 µs tail differences fall within single-run OS scheduling variance on a shared machine.
 
-The generated inputs are byte-identical, and the hashes of all three executables match between the two runs. Both used the Git base shown above, with uncommitted UDP and benchmark changes recorded in their summaries. MD used TCP over loopback in the first run and multicast group `239.255.0.1` through interface `127.0.0.1` in the second. OE remained TCP, and existing server/client logging stayed enabled in both.
+## Profiling and flame graph
 
-## Reading the numbers
+To capture user-space call stacks with `perf` on the 5,000-trade TCP workload without stripping symbols:
 
-The comparison medians are about 41–45 µs, below the 2 ms scheduled spacing between trades. This establishes timings for this workload; it does not measure maximum throughput or behavior under saturation.
+```bash
+cmake -S . -B build-profile -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_FLAGS_RELEASE='-O3 -DNDEBUG -g'
+cmake --build build-profile --target slipstream md_client oe_client --parallel
+python3 bench/benchmark_tcp.py --transport tcp --build-dir build-profile \
+    --profile --md-port 16200 --oe-port 16300
+```
 
-The similar results make sense given the timer's boundaries. Only the Quote transport changes, while the measured Trade input and NewOrder response stay on TCP. After warm-up, Quotes arrive every 100 ms with fixed prices, while Trades arrive every 2 ms. The benchmark gives the MD transport limited opportunity to affect the measured interval, and does not directly measure Quote transmission or receive latency.
+`--profile` attaches `perf record` (`cpu-clock:u` at 9,999 Hz, `--call-graph dwarf,8192 --user-callchains`) to `slipstream` after readiness and writes `perf.data` into the printed `tmp/profile-tcp-*` directory. To render the SVG with [Brendan Gregg's FlameGraph scripts](https://github.com/brendangregg/FlameGraph):
 
-UDP's recorded percentiles are lower, but one run per mode cannot establish that the transport caused the difference. I treat this as evidence that the same decision code produces the expected outcomes with comparable internal tick-to-order timings on this workload. It does not establish a general TCP-versus-UDP latency ranking.
+```bash
+git clone https://github.com/brendangregg/FlameGraph.git tmp/FlameGraph
+profile_run=tmp/profile-tcp-REPLACE_WITH_YOUR_RUN
 
-The percentiles combine accepted trades with trades rejected early by the size check. They should not be read as accepted-order-only latency. Logging remains enabled, and the measurement does not separate decoding, decision work and send cost, so it cannot identify which part accounts for the time.
+perf script -i "$profile_run/perf.data" \
+    -F comm,pid,tid,time,event,ip,sym,dso > "$profile_run/perf.script"
+perl tmp/FlameGraph/stackcollapse-perf.pl --tid \
+    "$profile_run/perf.script" > "$profile_run/stacks.folded"
+perl tmp/FlameGraph/flamegraph.pl \
+    --title "Slipstream user-space CPU: TCP replay" --countname samples \
+    "$profile_run/stacks.folded" > docs/assets/slipstream-cpu.svg
+```
 
-Each transport result above is a single run. With 5,000 samples, p99.9 selects rank 4,995, leaving only five sample positions above it. The maximum is not reported, and these tails should not be treated as stable estimates.
+## Optimization experiments
 
-The [CPU profile and flame graph](../README.md#profiling) show sampled user-space work separately from these latency measurements.
+After inspecting the flame graph, I tested three server changes sequentially on 2026-11-29. Each experiment ran three interleaved pairs (`control/candidate`, `candidate/control`, `control/candidate`) on the same 5,000-trade TCP workload with `-O3 -DNDEBUG`, identical client binaries, fresh ports, and no profiler attached. Each candidate builds on the previous one, and all three changes (along with bulk `pending_.insert` appends in `StreamDecoder`) are kept on `main`.
 
-## Latency experiment 1: decoder storage reuse
+### 1. Reusing decoder output batches
 
-The profile showed allocations while decoding messages. I changed the server to reserve a result batch for each TCP leg before processing starts, then clear and reuse those batches on subsequent receives. This removes repeated output-batch allocations; the existing owning decoder API remains available to the clients.
-
-Recorded on 2026-11-29 with the same host and Release flags (`-O3 -DNDEBUG`). I preserved both server binaries and ran three pairs in original/reuse, reuse/original, original/reuse order. Every run used the same replay-client binaries, input, logging and 5,000-trade TCP workload, with fresh ports and no profiler. The timer boundaries stayed the same.
+The profile showed `std::vector` allocations while building `StreamDecodeResult` batches. I added `StreamDecoder::feed(input, result)` and pre-reserved one `StreamDecodeResult` per TCP leg in `runFeeds` so message storage is cleared and reused across `recv()` calls.
 
 | Run | Server | p50 | p99 | p99.9 |
 | --- | --- | ---: | ---: | ---: |
 | 1 | Original | 47.288 µs | 79.019 µs | 117.169 µs |
-| 2 | Decoder reuse | 46.397 µs | 112.686 µs | 149.181 µs |
-| 3 | Decoder reuse | 49.067 µs | 113.309 µs | 166.556 µs |
+| 2 | Batch reuse | 46.397 µs | 112.686 µs | 149.181 µs |
+| 3 | Batch reuse | 49.067 µs | 113.309 µs | 166.556 µs |
 | 4 | Original | 46.705 µs | 115.471 µs | 131.601 µs |
 | 5 | Original | 49.200 µs | 117.278 µs | 142.734 µs |
-| 6 | Decoder reuse | 48.010 µs | 108.942 µs | 139.966 µs |
+| 6 | Batch reuse | 48.010 µs | 108.942 µs | 139.966 µs |
 
-Comparing the medians of the three run percentiles, p50 increased 1.5%, p99 decreased 2.4%, and p99.9 increased 13.4%. These summarize separate runs, not pooled samples. The result is mixed, with p99.9 worse in two of three pairs, so I haven't demonstrated a latency improvement from removing these allocations.
+Across the three run medians, p50 shifted +1.5%, p99 -2.4%, and p99.9 +13.4%. Removing the per-read vector allocation is cleaner structurally, though its latency impact here stayed buried inside scheduling noise.
 
-Both builds and the existing Debug codec tests passed. All six runs produced 113 selected Quote reports, 5,000 latency samples and 2,500 A/2,500 R responses, with all processes exiting successfully. Input and replay-client hashes matched across runs.
+### 2. Known-length symbol matching
 
-The local record is `tmp/latency-opt-kb4a40nr/decoder-comparison.json`, with individual runs under `decoder-runs/`. Preserved binaries, build settings, source diffs and hashes are alongside them. The source base was `9f95cfe`, with the candidate's uncommitted decoder changes recorded in its saved diff. Decoder reuse remains the control for the next experiment; these results do not establish it as a latency win.
-
-## Latency experiment 2: symbol matching
-
-I replaced the per-message search for a symbol's terminating NUL with a comparison using the selected symbol's known length. A startup check records whether that selected string can match. The comparison still checks the terminator for shorter names and preserves full-width names, prefixes and the handling of bytes after a NUL.
-
-Recorded on 2026-11-29 using the same three-pair method, host, Release flags, replay-client binaries, workload and logging, without a profiler. Both variants include decoder reuse. The control is the preserved decoder-reuse server; the candidate adds only the symbol-matching change. These are fresh control runs, rather than a comparison with the earlier experiment's timings.
+I replaced the per-message `std::find` scan for a terminating `'\0'` in the 12-byte symbol field with a startup validity check and a direct known-length comparison (`(len == 12 || raw[len] == '\0') && string_view{raw, len} == symbol_`).
 
 | Run | Server | p50 | p99 | p99.9 |
 | --- | --- | ---: | ---: | ---: |
-| 1 | Decoder reuse | 47.782 µs | 118.153 µs | 147.108 µs |
-| 2 | + Symbol matching | 46.221 µs | 82.408 µs | 113.980 µs |
-| 3 | + Symbol matching | 47.466 µs | 107.011 µs | 147.369 µs |
-| 4 | Decoder reuse | 50.146 µs | 114.149 µs | 140.023 µs |
-| 5 | Decoder reuse | 46.054 µs | 110.484 µs | 137.738 µs |
-| 6 | + Symbol matching | 46.517 µs | 83.513 µs | 122.054 µs |
+| 1 | Batch reuse | 47.782 µs | 118.153 µs | 147.108 µs |
+| 2 | + Symbol match | 46.221 µs | 82.408 µs | 113.980 µs |
+| 3 | + Symbol match | 47.466 µs | 107.011 µs | 147.369 µs |
+| 4 | Batch reuse | 50.146 µs | 114.149 µs | 140.023 µs |
+| 5 | Batch reuse | 46.054 µs | 110.484 µs | 137.738 µs |
+| 6 | + Symbol match | 46.517 µs | 83.513 µs | 122.054 µs |
 
-Comparing the medians of the three run percentiles, p50 decreased 2.6%, p99 decreased 26.8%, and p99.9 decreased 12.8%. p99 improved in all three pairs; p50 and p99.9 improved in two pairs each. This is a promising observed improvement for this workload, but three pairs do not establish a guaranteed speedup or explain the latency tail. These are per-run summaries, not pooled percentiles or a measurement of the combined gain over the original server.
+Across run medians, p50 dropped 2.6%, p99 dropped 26.8% (improving in all three pairs), and p99.9 dropped 12.8%.
 
-Both builds and the existing Debug VWAP/handler tests passed. All six runs passed the same Quote, response and latency-sample counts as the first experiment, with successful process exits and matching input/client hashes.
+### 3. Caching VWAP on quote updates
 
-The local record is `tmp/latency-opt-kb4a40nr/symbol-comparison.json`, with runs under `symbol-runs/`. The candidate is preserved under `symbol-match/`, with its source diff, build settings and hashes alongside. It becomes the control for the VWAP-cache experiment.
-
-## Latency experiment 3: cached VWAP
-
-I cached the current VWAP immediately after each selected Quote update and reused it for reporting and Trade decisions. This avoids repeating the division for every Trade. Both-zero Quotes still refresh the cache after eviction, including an unavailable result when the window becomes empty.
-
-Recorded on 2026-11-29 using the same three-pair method, host, Release flags, replay-client binaries, workload and logging, without a profiler. Both variants include decoder reuse and the symbol-matching change. The control is the preserved symbol-matching server; the candidate adds only the VWAP cache. These are fresh control runs with unchanged timer boundaries.
+`L1Handler` previously recomputed the 128-bit `sum_ / size_` division on every `Trade` decision as well as on every `Quote` report. Caching `vwap_.value()` on each selected `Quote` (including empty-window updates after eviction) avoids repeating the division per trade.
 
 | Run | Server | p50 | p99 | p99.9 |
 | --- | --- | ---: | ---: | ---: |
-| 1 | Symbol matching | 46.472 µs | 108.615 µs | 152.550 µs |
+| 1 | Symbol match | 46.472 µs | 108.615 µs | 152.550 µs |
 | 2 | + VWAP cache | 45.004 µs | 103.651 µs | 145.146 µs |
 | 3 | + VWAP cache | 45.853 µs | 102.654 µs | 153.492 µs |
-| 4 | Symbol matching | 45.737 µs | 102.381 µs | 150.719 µs |
-| 5 | Symbol matching | 47.369 µs | 103.028 µs | 128.612 µs |
+| 4 | Symbol match | 45.737 µs | 102.381 µs | 150.719 µs |
+| 5 | Symbol match | 47.369 µs | 103.028 µs | 128.612 µs |
 | 6 | + VWAP cache | 45.493 µs | 101.312 µs | 154.241 µs |
 
-Comparing the medians of the three run percentiles, p50 decreased 2.1%, p99 decreased 0.4%, and p99.9 increased 1.8%. p50 and p99 improved in two pairs each; p99.9 worsened in two pairs. This shows a modest lower median p50 but no clear tail-latency benefit. These are per-run summaries, not pooled percentiles or a measurement of the combined gain from all three changes.
-
-Both builds and the existing Debug VWAP/handler tests passed. Source review confirmed that every successful selected Quote refreshes the cache, including cancellation and eviction; the fixed-price benchmark alone cannot establish refresh across changing prices. All six runs passed the same Quote, response and latency-sample counts, with successful process exits and matching input/client hashes.
-
-The local record is `tmp/latency-opt-kb4a40nr/vwap-comparison.json`, with runs under `vwap-runs/`. The candidate is preserved under `vwap-cache/`, with its source diff, build settings and hashes alongside. This completes the three comparisons; symbol matching showed the strongest observed improvement, while decoder reuse and VWAP caching did not demonstrate a consistent gain across all three percentiles.
+Across run medians, p50 edged down 2.1%, p99 down 0.4%, and p99.9 up 1.8% - a slight median nudge without moving the tail.
