@@ -56,7 +56,7 @@ TCP carries the existing frames on two separate connections. A frame-aligned EOF
 
 UDP multicast replaces only the MD connection. Each datagram contains an eight-byte little-endian sequence number followed by the existing 48-byte Quote frame, for 56 bytes in total. Sequence numbers start at 1 and cover every Quote, including other symbols. The server checks the sequence before passing the decoded Quote to the same business handler. A gap, duplicate or out-of-order sequence stops the run before that Quote is applied.
 
-Normal UDP runs end when OE completes or the server receives console `CLOSE`. There is no MD end-of-replay datagram or independent MD timeout. A gap is detected when a later sequence arrives; a silently stopped publisher or a lost final datagram cannot be detected this way. This version uses one feed and stops on a mismatch. Dual-feed arbitration is the later M6 task.
+Normal UDP runs end when OE completes or the server receives console `CLOSE`. There is no MD end-of-replay datagram or independent MD timeout. A gap is detected when a later sequence arrives; a silently stopped publisher or a lost final datagram cannot be detected this way. This version uses one feed and stops on a mismatch.
 
 ## What the timer measures
 

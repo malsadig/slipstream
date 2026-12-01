@@ -10,7 +10,7 @@ The codec supports `Quote`, `Trade`, `Heartbeat`, `SessionControl`, and `NewOrde
 
 One thread owns the sockets and processes ready inputs through `poll()`. Transport decoding feeds `L1Handler`, which maintains the book and window and invokes the decision engine. Responses go through the TCP order sink. A separate reporting thread prints owning snapshots from a preallocated queue.
 
-Next are the selected stretches: a `perf` profile and flame graph (M5), then A/B multicast feed arbitration (M6).
+Future work could include A/B multicast feed arbitration, snapshot and incremental recovery after a detected gap, and backpressure handling in the OE client.
 
 ## Build and run the tests
 

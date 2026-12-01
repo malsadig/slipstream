@@ -2,6 +2,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import platform
 import re
 import shutil
@@ -80,8 +81,49 @@ def main():
     parser.add_argument("--md-group", default="239.255.0.1")
     parser.add_argument("--md-interface", default="127.0.0.1")
     parser.add_argument("--profile", action="store_true")
+    for role in ("feed", "reporter", "md", "oe", "harness"):
+        parser.add_argument(f"--{role}-cpu", type=int)
 
     args = parser.parse_args()
+
+    requested_cpus = {
+        role: getattr(args, f"{role}_cpu")
+        for role in ("feed", "reporter", "md", "oe", "harness")
+    }
+    affinity_enabled = any(
+        cpu is not None for cpu in requested_cpus.values()
+    )
+    allowed_cpus = os.sched_getaffinity(0)
+    for role, cpu in requested_cpus.items():
+        if cpu is not None and cpu not in allowed_cpus:
+            parser.error(
+                f"--{role}-cpu must be one of {sorted(allowed_cpus)}"
+            )
+
+    affinity = {
+        "allowed_cpus": sorted(allowed_cpus),
+        "requested": requested_cpus,
+        "threads": {},
+    }
+
+    def configure_affinity(role, tid):
+        before = os.sched_getaffinity(tid)
+        cpu = requested_cpus[role]
+        if cpu is not None:
+            os.sched_setaffinity(tid, {cpu})
+        effective = os.sched_getaffinity(tid)
+        if cpu is not None and effective != {cpu}:
+            raise RuntimeError(
+                f"{role}: expected CPU {cpu}, got {sorted(effective)}"
+            )
+        affinity["threads"][role] = {
+            "tid": tid,
+            "before": sorted(before),
+            "effective": sorted(effective),
+        }
+
+    if args.harness_cpu is not None:
+        configure_affinity("harness", os.getpid())
 
     if args.profile and shutil.which("perf") is None:
         parser.error("--profile requires perf")
@@ -162,6 +204,8 @@ def main():
                 stderr=stderr,
             )
             children[name] = child
+            if affinity_enabled and name in ("md", "oe"):
+                configure_affinity(name, child.pid)
             return child
 
         try:
@@ -176,7 +220,20 @@ def main():
                 if time.monotonic() >= ready_deadline:
                     raise RuntimeError("Server readiness timeout")
                 time.sleep(0.01)
-            
+
+            if affinity_enabled:
+                tids = {
+                    int(path.name)
+                    for path in Path(f"/proc/{server.pid}/task").iterdir()
+                }
+                other_tids = tids - {server.pid}
+                if server.pid not in tids or len(other_tids) != 1:
+                    raise RuntimeError(
+                        f"Expected feed and reporter threads; found {sorted(tids)}"
+                    )
+                configure_affinity("feed", server.pid)
+                configure_affinity("reporter", other_tids.pop())
+
             if args.profile:
                 commands["perf"] = [
                     "perf", "record",
@@ -213,6 +270,11 @@ def main():
 
             launch("md")
             launch("oe")
+
+            if affinity_enabled and time.time_ns() >= int(start_ns):
+                raise RuntimeError(
+                    "Affinity setup finished after replay start; discard this run"
+                )
 
             deadline = time.monotonic() + 1 + END_MS / 1000 + 5
             exit_codes = {
@@ -324,6 +386,7 @@ def main():
             ).hexdigest()
             for name in binaries
         },
+        "affinity": affinity,
         "commands": commands,
         "exit_codes": exit_codes,
         "responses": dict(statuses),

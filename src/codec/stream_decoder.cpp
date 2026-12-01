@@ -8,9 +8,7 @@ void StreamDecoder::feed(std::span<const std::byte> input, StreamDecodeResult& r
         return;
     }
 
-    for (auto byte : input) {
-        pending_.push_back(byte);
-    }
+    pending_.insert(pending_.end(), input.begin(), input.end());
 
     auto consumed {0uz};
 
