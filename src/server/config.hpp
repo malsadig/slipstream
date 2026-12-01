@@ -1,14 +1,11 @@
 #pragma once
 
+#include "slipstream/transport/endpoint.hpp"
+
 #include <expected>
 #include <cstdint>
 #include <cstddef>
 #include <string>
-
-struct EndpointConfig {
-    std::string host;
-    std::uint16_t port{};
-};
 
 enum class Transport {
     TCP,
@@ -20,8 +17,8 @@ struct ServerConfig {
     std::uint64_t vwap_window_ns{};
     std::size_t vwap_capacity{4096};
     std::size_t report_capacity{4096};
-    EndpointConfig md{};
-    EndpointConfig oe{};
+    slipstream::transport::EndpointConfig md{};
+    slipstream::transport::EndpointConfig oe{};
     Transport transport{Transport::TCP};
 
     std::uint32_t max_quantity{};

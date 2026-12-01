@@ -3,7 +3,7 @@
 #include <utility>
 #include <unistd.h>
 
-namespace slipstream::server {
+namespace slipstream::transport {
     class UniqueFd {
     public:
         UniqueFd() noexcept = default;

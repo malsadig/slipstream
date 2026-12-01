@@ -1,5 +1,5 @@
 #include "slipstream/replay/replay.hpp"
-#include "slipstream/replay/tcp_replay.hpp"
+#include "slipstream/replay/network_replay.hpp"
 
 #include <chrono>
 #include <exception>

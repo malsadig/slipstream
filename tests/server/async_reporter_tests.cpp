@@ -1,4 +1,4 @@
-#include "slipstream/server/async_reporter.hpp"
+#include "reporting/async_reporter.hpp"
 
 #include <cassert>
 #include <cerrno>

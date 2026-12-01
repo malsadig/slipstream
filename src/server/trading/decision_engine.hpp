@@ -1,7 +1,7 @@
 #pragma once
 
 #include "slipstream/messages.hpp"
-#include "slipstream/server/l1_book.hpp"
+#include "trading/l1_book.hpp"
 
 #include <limits>
 #include <optional>

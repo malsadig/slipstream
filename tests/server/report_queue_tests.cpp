@@ -1,4 +1,4 @@
-#include "slipstream/server/report_queue.hpp"
+#include "reporting/report_queue.hpp"
 
 #include <cassert>
 #include <cstdint>

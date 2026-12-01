@@ -1,6 +1,6 @@
 #pragma once
 
-#include "slipstream/server/report_queue.hpp"
+#include "reporting/report_snapshot.hpp"
 
 namespace slipstream::server {
     class IReportSink {

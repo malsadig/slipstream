@@ -1,8 +1,8 @@
 #pragma once
 
-#include "slipstream/server/report_queue.hpp"
-#include "slipstream/server/unique_fd.hpp"
-#include "slipstream/server/report_sink.hpp"
+#include "reporting/report_queue.hpp"
+#include "slipstream/transport/unique_fd.hpp"
+#include "reporting/report_sink.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -60,13 +60,13 @@ namespace slipstream::server {
         }
         
     private:
-        static UniqueFd createFailureEvent() {
+        static transport::UniqueFd createFailureEvent() {
             const int fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
             if (fd == -1) {
                 const int error = errno;
                 throw std::system_error(error, std::generic_category(), "eventfd");
             }
-            return UniqueFd{fd};
+            return transport::UniqueFd{fd};
         }
 
         void wake() noexcept {
@@ -154,7 +154,7 @@ namespace slipstream::server {
 
         ReportQueue queue_;
         std::ostream& output_;
-        UniqueFd failure_event_;
+        transport::UniqueFd failure_event_;
         std::atomic<std::uint64_t> generation_{0};
         std::atomic<bool> done_{false};
         std::atomic<bool> failed_{false};

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "slipstream/server/order_sink.hpp"
+#include "trading/order_sink.hpp"
 #include "slipstream/codec.hpp"
 
 #include <array>

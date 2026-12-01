@@ -1,9 +1,11 @@
 #pragma once
 
-#include "slipstream/server/unique_fd.hpp"
-#include "slipstream/server/config.hpp"
+#include "slipstream/transport/unique_fd.hpp"
+#include "slipstream/transport/endpoint.hpp"
 
-namespace slipstream::server {
+namespace slipstream::transport {
+    [[nodiscard]] UniqueFd connectTcp(const char* host, std::uint16_t port);
+
     [[nodiscard]] UniqueFd createTcpSocket();
 
     void bindTcpSocket(const UniqueFd& socket, const EndpointConfig& endpoint);

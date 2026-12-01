@@ -1,7 +1,7 @@
 #pragma once
 
 #include "slipstream/codec.hpp"
-#include "slipstream/server/unique_fd.hpp"
+#include "slipstream/transport/unique_fd.hpp"
 
 #include <span>
 #include <string>
@@ -17,13 +17,13 @@ namespace slipstream::transport {
         Quote quote;
     };
 
-    server::UniqueFd makeMulticastReceiver(
+    UniqueFd makeMulticastReceiver(
         const std::string& group,
         std::uint16_t port,
         const std::string& interface
     );
 
-    server::UniqueFd makeMulticastSender(
+    UniqueFd makeMulticastSender(
         const std::string& group,
         std::uint16_t port,
         const std::string& interface

@@ -11,8 +11,6 @@
 #include <sys/socket.h>
 
 namespace slipstream::transport {
-    using server::UniqueFd;
-
     namespace {
         [[noreturn]] void socketError(const char* operation) {
             const int error = errno;

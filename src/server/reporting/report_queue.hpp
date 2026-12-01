@@ -1,26 +1,14 @@
 #pragma once
 
-#include "slipstream/messages.hpp"
+#include "reporting/report_snapshot.hpp"
 
-#include <array>
 #include <atomic>
 #include <cstddef>
-#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <vector>
 
 namespace slipstream::server {
-    struct ReportSnapshot {
-        std::uint64_t ts_ns{};
-        std::array<char, kSymbolSize> symbol{};
-        std::uint64_t window_quotes{};
-        std::int64_t vwap_px{};
-        bool has_vwap{};
-
-        bool operator==(const ReportSnapshot&) const = default;
-    };
-
     // Exactly one producer and one consumer.
     // Both must stop using the queue before its destruction.
     class ReportQueue {

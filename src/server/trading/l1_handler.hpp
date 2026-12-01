@@ -1,13 +1,13 @@
 #pragma once
 
-#include "slipstream/server/message_handler.hpp"
-#include "slipstream/server/rolling_vwap.hpp"
-#include "slipstream/server/report_sink.hpp"
-#include "slipstream/server/warmup_gate.hpp"
-#include "slipstream/server/l1_book.hpp"
-#include "slipstream/server/decision_engine.hpp"
-#include "slipstream/server/order_sink.hpp"
-#include "slipstream/server/latency_samples.hpp"
+#include "message_handler.hpp"
+#include "trading/rolling_vwap.hpp"
+#include "reporting/report_sink.hpp"
+#include "trading/warmup_gate.hpp"
+#include "trading/l1_book.hpp"
+#include "trading/decision_engine.hpp"
+#include "trading/order_sink.hpp"
+#include "reporting/latency_samples.hpp"
 
 #include <limits>
 

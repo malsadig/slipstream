@@ -1,4 +1,4 @@
-#include "slipstream/server/config.hpp"
+#include "config.hpp"
 
 #include <string_view>
 #include <algorithm>

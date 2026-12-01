@@ -1,7 +1,7 @@
 #pragma once
 
-#include "slipstream/server/decision_engine.hpp"
-#include "slipstream/server/latency_samples.hpp"
+#include "trading/decision_engine.hpp"
+#include "latency_samples.hpp"
 
 #include <cmath>
 #include <cstdint>

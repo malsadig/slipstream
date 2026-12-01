@@ -1,14 +1,14 @@
-#include "slipstream/server/message_handler.hpp"
-#include "slipstream/server/config.hpp"
-#include "slipstream/server/unique_fd.hpp"
-#include "slipstream/server/tcp_socket.hpp"
-#include "slipstream/server/l1_handler.hpp"
-#include "slipstream/server/tcp_feed.hpp"
-#include "slipstream/server/async_reporter.hpp"
-#include "slipstream/server/decision_engine.hpp"
-#include "slipstream/server/tcp_order_sink.hpp"
-#include "slipstream/server/execution_report.hpp"
-#include "slipstream/server/latency_samples.hpp"
+#include "message_handler.hpp"
+#include "config.hpp"
+#include "slipstream/transport/unique_fd.hpp"
+#include "slipstream/transport/tcp_socket.hpp"
+#include "trading/l1_handler.hpp"
+#include "feed_loop.hpp"
+#include "reporting/async_reporter.hpp"
+#include "trading/decision_engine.hpp"
+#include "tcp_order_sink.hpp"
+#include "reporting/execution_report.hpp"
+#include "reporting/latency_samples.hpp"
 #include "slipstream/transport/udp_multicast.hpp"
 
 #include <cerrno>
@@ -25,6 +25,7 @@ int main(int argc, char* argv[]) {
     std::cerr.tie(nullptr);
 
     using namespace slipstream::server;
+    namespace transport = slipstream::transport;
 
     auto config = parseConfig(argc, argv);
 
@@ -68,22 +69,22 @@ int main(int argc, char* argv[]) {
             try {
                 const bool udp_md = config->transport == Transport::UDP_MULTICAST;
 
-                UniqueFd mdListener;
-                UniqueFd mdConnection;
+                transport::UniqueFd mdListener;
+                transport::UniqueFd mdConnection;
 
                 if (udp_md) {
-                    mdConnection = slipstream::transport::makeMulticastReceiver(
+                    mdConnection = transport::makeMulticastReceiver(
                         config->md.host, config->md.port, config->md_interface
                     );
                 } else {
-                    mdListener = createTcpSocket();
-                    bindTcpSocket(mdListener, config->md);
-                    listenTcpSocket(mdListener);
+                    mdListener = transport::createTcpSocket();
+                    transport::bindTcpSocket(mdListener, config->md);
+                    transport::listenTcpSocket(mdListener);
                 }
 
-                auto oeListener = createTcpSocket();
-                bindTcpSocket(oeListener, config->oe);
-                listenTcpSocket(oeListener);
+                auto oeListener = transport::createTcpSocket();
+                transport::bindTcpSocket(oeListener, config->oe);
+                transport::listenTcpSocket(oeListener);
 
                 // Both MD setup and OE listening have succeeded before readiness.
                 if (udp_md) {
@@ -95,11 +96,11 @@ int main(int argc, char* argv[]) {
                         << config->oe.host << ':' << config->oe.port << '\n'
                         << "Waiting for both clients...\n";
 
-                    mdConnection = acceptTcpClient(mdListener);
+                    mdConnection = transport::acceptTcpClient(mdListener);
                     std::cerr << "MD accepted (fd=" << mdConnection.get() << ")\n";
                 }
 
-                auto oeConnection = acceptTcpClient(oeListener);
+                auto oeConnection = transport::acceptTcpClient(oeListener);
                 std::cerr << "OE accepted (fd=" << oeConnection.get() << ")\n";
 
                 TcpOrderSink orders{oeConnection.get()};

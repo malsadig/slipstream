@@ -125,5 +125,6 @@ git -C tmp/FlameGraph rev-parse HEAD > "$profile_run/flamegraph-revision.txt"
 
 - [Public headers](include/slipstream/) and [codec implementation](src/codec/)
 - [CSV parsing and replay](src/replay/) and [client entry points](src/clients/)
-- [Server](src/server/), [server components](include/slipstream/server/) and [UDP transport](src/transport/)
+- [Server startup and feed loop](src/server/), [trading](src/server/trading/) and [reporting](src/server/reporting/)
+- [Shared TCP and UDP transport](src/transport/) and [transport headers](include/slipstream/transport/)
 - [Codec tests](tests/codec/), [CSV tests](tests/replay/) and [server tests](tests/server/)

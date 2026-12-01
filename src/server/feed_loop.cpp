@@ -1,6 +1,6 @@
-#include "slipstream/server/tcp_feed.hpp"
+#include "feed_loop.hpp"
 #include "slipstream/stream_decoder.hpp"
-#include "slipstream/server/order_sink.hpp"
+#include "trading/order_sink.hpp"
 #include "slipstream/transport/udp_multicast.hpp"
 
 #include <array>
@@ -123,7 +123,7 @@ namespace slipstream::server {
         };
     }
 
-    void runFeeds(const UniqueFd& md, const UniqueFd& oe,
+    void runFeeds(const transport::UniqueFd& md, const transport::UniqueFd& oe,
         IMessageHandler& handler, int failure_fd, IOrderSink& orders,
         bool udp_md) {
         ConsoleInput console;
