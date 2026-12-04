@@ -63,8 +63,8 @@ DecodeResult decodeOne(std::span<const std::byte> input) {
         };
     }
 
-    case MessageType::QUOTE: {
-        Quote message{};
+    case MessageType::MARKET_DATA: {
+        MarketData message{};
         reader.symbol(message.symbol);
         message.ts_ns = reader.u64();
         message.bid_qty = reader.u32();
@@ -80,19 +80,19 @@ DecodeResult decodeOne(std::span<const std::byte> input) {
         };
     }
 
-    case MessageType::TRADE: {
-        Trade message{};
+    case MessageType::ORDER_REQUEST: {
+        OrderRequest message{};
         reader.symbol(message.symbol);
         message.ts_ns = reader.u64();
         message.qty = reader.u32();
-        message.px = reader.i64();
-        message.aggressor =
-            static_cast<Aggressor>(reader.character());
-        message.id = reader.i64();
+        message.limit_px = reader.i64();
+        message.side =
+            static_cast<OrderSide>(reader.character());
+        message.client_order_id = reader.i64();
 
-        if (message.aggressor != Aggressor::BUY &&
-            message.aggressor != Aggressor::SELL &&
-            message.aggressor != Aggressor::UNKNOWN) {
+        if (message.side != OrderSide::BUY &&
+            message.side != OrderSide::SELL &&
+            message.side != OrderSide::UNKNOWN) {
             return {
                 DecodeStatus::ERROR,
                 CodecError::INVALID_FIELD,
@@ -109,13 +109,13 @@ DecodeResult decodeOne(std::span<const std::byte> input) {
         };
     }
 
-    case MessageType::NEW_ORDER: {
-        NewOrder message{};
-        message.client_order_id = reader.u64();
+    case MessageType::ORDER_RESPONSE: {
+        OrderResponse message{};
+        message.order_id = reader.u64();
         reader.symbol(message.symbol);
         message.status = static_cast<OrderStatus>(reader.character());
         message.ts_ns = reader.u64();
-        message.trade_id = reader.i64();
+        message.client_order_id = reader.i64();
         message.side = static_cast<OrderSide>(reader.character());
         message.qty = reader.u32();
         message.limit_px = reader.i64();

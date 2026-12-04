@@ -23,13 +23,13 @@ namespace slipstream::server {
                 throw std::invalid_argument("VWAP window and capacity must be positive.");
             }
 
-            // preallocate at construction so we dont (re)allocate during onQuote
+            // preallocate at construction so we dont (re)allocate during onMarketData
             // as we get updates
             entries_.resize(capacity);
         }
 
-        // amortized O(1) since 1 quote can evict multiple old quotes
-        void onQuote(std::uint64_t ts_ns, std::optional<std::int64_t> price) {
+        // Amortized O(1): one update can evict multiple old observations.
+        void onMarketData(std::uint64_t ts_ns, std::optional<std::int64_t> price) {
             if (ts_ns >= window_ns_) {
                 const auto cutoff = ts_ns - window_ns_;
 

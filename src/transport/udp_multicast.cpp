@@ -117,12 +117,12 @@ namespace slipstream::transport {
         return socket;
     }
 
-    void sendUdpQuote(int fd, std::uint64_t sequence, std::span<const std::byte> frame) {
-        if (sequence == 0 || frame.size() != kQuoteWireSize) {
-            throw std::runtime_error("Invalid UDP Quote envelope");
+    void sendUdpMarketData(int fd, std::uint64_t sequence, std::span<const std::byte> frame) {
+        if (sequence == 0 || frame.size() != kMarketDataWireSize) {
+            throw std::runtime_error("Invalid UDP MarketData envelope");
         }
 
-        std::array<std::byte, kUdpQuoteBytes> packet{};
+        std::array<std::byte, kUdpMarketDataBytes> packet{};
         for (std::size_t i = 0; i < kUdpSequenceBytes; ++i) {
             packet[i] = static_cast<std::byte>(
                 (sequence >> (8 * i)) & 0xffU
@@ -147,8 +147,8 @@ namespace slipstream::transport {
         }
     }
 
-    SequencedBytes decodeUdpQuote(std::span<const std::byte> packet) {
-        if (packet.size() != kUdpQuoteBytes) {
+    SequencedMarketData decodeUdpMarketData(std::span<const std::byte> packet) {
+        if (packet.size() != kUdpMarketDataBytes) {
             throw std::runtime_error("Invalid UDP datagram size");
         }
 
@@ -163,16 +163,16 @@ namespace slipstream::transport {
         if (sequence == 0 ||
             decoded.status != DecodeStatus::COMPLETE ||
             decoded.error != CodecError::NONE ||
-            decoded.bytes_consumed != kQuoteWireSize ||
+            decoded.bytes_consumed != kMarketDataWireSize ||
             !decoded.message) {
-            throw std::runtime_error("Invalid UDP Quote frame");
+            throw std::runtime_error("Invalid UDP MarketData frame");
         }
 
-        const auto* quote = std::get_if<Quote>(&*decoded.message);
-        if (!quote) {
-            throw std::runtime_error("Expected Quote in UDP datagram");
+        const auto* market_data = std::get_if<MarketData>(&*decoded.message);
+        if (!market_data) {
+            throw std::runtime_error("Expected MarketData in UDP datagram");
         }
 
-        return {sequence, *quote};
+        return {sequence, *market_data};
     }
 }

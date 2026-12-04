@@ -30,7 +30,7 @@ namespace slipstream::server {
                 throw std::runtime_error("Latency capacity exceeded; increase --latency-capacity");
             }
             if (sent < received) {
-                throw std::logic_error("Negative tick-to-order interval");
+                throw std::logic_error("Negative order-request-to-response interval");
             }
 
             const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(

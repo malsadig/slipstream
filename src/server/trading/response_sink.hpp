@@ -3,10 +3,10 @@
 #include "slipstream/messages.hpp"
 
 namespace slipstream::server {
-    class IOrderSink {
+    class IResponseSink {
     public:
-        virtual ~IOrderSink() = default;
-        virtual void send(NewOrder order) = 0;
+        virtual ~IResponseSink() = default;
+        virtual void send(OrderResponse response) = 0;
         virtual void send(SessionControl control) = 0;
         virtual void send(Heartbeat heartbeat) = 0;
     };

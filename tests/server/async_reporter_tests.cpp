@@ -43,12 +43,12 @@ int main() {
         reporter.publish(report);
 
         report.ts_ns = 2;
-        report.window_quotes = 0;
+        report.window_updates = 0;
         report.has_vwap = false;
         reporter.publish(report);
 
         report.ts_ns = 3;
-        report.window_quotes = 1;
+        report.window_updates = 1;
         report.vwap_px = 0;
         report.has_vwap = true;
         reporter.publish(report);
@@ -61,10 +61,10 @@ int main() {
 
         // Inspect the borrowed stream only after the worker has joined.
         assert(output.str() ==
-            "ts_ns=1 symbol=SYNTH1 window_quotes=2 vwap=22.2230\n"
-            "ts_ns=2 symbol=SYNTH1 window_quotes=0 vwap=NA\n"
-            "ts_ns=3 symbol=SYNTH1 window_quotes=1 vwap=0.0000\n"
-            "ts_ns=4 symbol=SYNTH1 window_quotes=1 "
+            "ts_ns=1 symbol=SYNTH1 window_updates=2 vwap=22.2230\n"
+            "ts_ns=2 symbol=SYNTH1 window_updates=0 vwap=NA\n"
+            "ts_ns=3 symbol=SYNTH1 window_updates=1 vwap=0.0000\n"
+            "ts_ns=4 symbol=SYNTH1 window_updates=1 "
             "vwap=-922337203685477.5808\n");
     }
 

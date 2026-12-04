@@ -15,9 +15,9 @@ from contextlib import ExitStack
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TRADES = 5_000
-LAST_TRADE_MS = 500 + (TRADES - 1) * 2
-END_MS = LAST_TRADE_MS + 500
+ORDER_REQUESTS = 5_000
+LAST_ORDER_REQUEST_MS = 500 + (ORDER_REQUESTS - 1) * 2
+END_MS = LAST_ORDER_REQUEST_MS + 500
 
 
 def timestamp(ms):
@@ -30,18 +30,19 @@ def timestamp(ms):
 def write_workload(path):
     rows = []
 
-    def quote(ms, symbol="SYNTH1"):
+    def market_data(ms, symbol="SYNTH1"):
         rows.append((
             ms,
             ["Q", symbol, "100", "100000", "100", "100000", "", "", ""],
         ))
 
     for ms in range(0, 201, 20):
-        quote(ms)
-    for ms in range(300, LAST_TRADE_MS + 1, 100):
-        quote(ms)
+        market_data(ms)
+    for ms in range(300, LAST_ORDER_REQUEST_MS + 1, 100):
+        market_data(ms)
 
-    for i in range(TRADES):
+    # The replay adapter converts historical-schema T rows into order requests.
+    for i in range(ORDER_REQUESTS):
         side = "B" if i % 4 < 2 else "S"
         qty = "100" if i % 2 == 0 else "101"
         rows.append((
@@ -50,7 +51,7 @@ def write_workload(path):
         ))
 
     # Quiet tail before the existing first-EOF shutdown.
-    quote(END_MS, "OTHER")
+    market_data(END_MS, "OTHER")
     rows.sort(key=lambda row: row[0])
 
     with path.open("w", newline="") as file:
@@ -180,7 +181,7 @@ def main():
             "--oe-host", "127.0.0.1",
             "--oe-port", str(args.oe_port),
             "--transport", args.transport,
-            "--latency-capacity", str(TRADES),
+            "--latency-capacity", str(ORDER_REQUESTS),
         ],
     }
 
@@ -295,30 +296,30 @@ def main():
 
     report = (run / "server.stdout.log").read_text()
 
-    selected_quotes = len(re.findall(
+    selected_market_data_updates = len(re.findall(
         r"^ts_ns=\d+ symbol=SYNTH1 ",
         report,
         re.MULTILINE,
     ))
 
-    if selected_quotes != 113:
+    if selected_market_data_updates != 113:
         raise RuntimeError(
-            f"Incomplete MD workload: {selected_quotes}/113 selected Quotes"
+            f"Incomplete MD workload: {selected_market_data_updates}/113 selected market-data updates"
         )
 
     responses = (run / "oe.stdout.log").read_text()
     statuses = Counter(re.findall(
-        r"^\[ORDER\].* status=([AR]) ", responses, re.MULTILINE
+        r"^\[ORDER_RESPONSE\].* status=([AR]) ", responses, re.MULTILINE
     ))
 
     count_match = re.search(
-        r"^tick-to-order samples\s+(\d+)$", report, re.MULTILINE
+        r"^order-request-to-response samples\s+(\d+)$", report, re.MULTILINE
     )
     if count_match is None:
         raise RuntimeError("Missing latency sample count")
     samples = int(count_match.group(1))
 
-    if samples != TRADES or statuses != Counter(A=2500, R=2500):
+    if samples != ORDER_REQUESTS or statuses != Counter(A=2500, R=2500):
         raise RuntimeError(
             f"Incomplete/unexpected run: samples={samples}, "
             f"statuses={dict(statuses)}"
@@ -327,7 +328,7 @@ def main():
     percentiles = {}
     for label in ("p50", "p99", "p99.9"):
         match = re.search(
-            rf"^tick-to-order {re.escape(label)}\s+(\d+\.\d+) us$",
+            rf"^order-request-to-response {re.escape(label)}\s+(\d+\.\d+) us$",
             report,
             re.MULTILINE,
         )
@@ -363,12 +364,12 @@ def main():
     summary = {
         "transport": args.transport,
         "oe_transport": "tcp",
-        "selected_quote_reports": selected_quotes,
+        "selected_market_data_reports": selected_market_data_updates,
         "workload": {
             "type": "synthetic paced replay",
-            "trades": TRADES,
-            "scheduled_trades_per_second": 500,
-            "quote_interval_ms_after_warmup": 100,
+            "order_requests": ORDER_REQUESTS,
+            "scheduled_order_requests_per_second": 500,
+            "market_data_interval_ms_after_warmup": 100,
             "logging": "existing server/client logging enabled",
         },
         "build_directory": str(build),
@@ -391,6 +392,8 @@ def main():
         "exit_codes": exit_codes,
         "responses": dict(statuses),
         "samples": samples,
+        "latency_metric": "order-request-to-response",
+        "latency_scope": "server: after recv returns through response send completion",
         "latency_us": percentiles,
         "profiled": args.profile,
         "perf_version": (

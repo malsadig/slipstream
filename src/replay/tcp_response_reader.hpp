@@ -153,22 +153,22 @@ namespace slipstream::replay {
                     continue;
                 }
 
-                const auto* order = std::get_if<NewOrder>(&message);
-                if (!order) {
-                    throw std::runtime_error("Expected NewOrder, Heartbeat or SessionControl response");
+                const auto* response = std::get_if<OrderResponse>(&message);
+                if (!response) {
+                    throw std::runtime_error("Expected OrderResponse, Heartbeat or SessionControl response");
                 }
 
-                std::string_view symbol{order->symbol, kSymbolSize};
+                std::string_view symbol{response->symbol, kSymbolSize};
                 symbol = symbol.substr(0, symbol.find('\0'));
 
-                std::cout << "[ORDER] id=" << order->client_order_id
-                    << " trade_id=" << order->trade_id
+                std::cout << "[ORDER_RESPONSE] order_id=" << response->order_id
+                    << " client_order_id=" << response->client_order_id
                     << " symbol=" << symbol
-                    << " status=" << static_cast<char>(order->status)
-                    << " side=" << static_cast<char>(order->side)
-                    << " qty=" << order->qty
-                    << " limit_px_x10000=" << order->limit_px
-                    << " ts_ns=" << order->ts_ns << '\n';
+                    << " status=" << static_cast<char>(response->status)
+                    << " side=" << static_cast<char>(response->side)
+                    << " qty=" << response->qty
+                    << " limit_px_x10000=" << response->limit_px
+                    << " ts_ns=" << response->ts_ns << '\n';
 
                 std::cout.flush();
                 if (!std::cout) {

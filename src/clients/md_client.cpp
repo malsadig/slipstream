@@ -12,7 +12,7 @@
 int main(int argc, char* argv[]) {
     if (argc >= 3 && std::string_view{argv[2]} == "--tcp") {
         return slipstream::replay::runTcpReplay(
-            argc, argv, MessageType::QUOTE
+            argc, argv, MessageType::MARKET_DATA
         );
     }
 
@@ -51,10 +51,10 @@ int main(int argc, char* argv[]) {
         const auto start = std::chrono::system_clock::now();
 
         const auto emitted = slipstream::replay::replayRows(
-            rows, MessageType::QUOTE, output, start, paced
+            rows, MessageType::MARKET_DATA, output, start, paced
         );
 
-        std::cerr << "Emitted quote count: " << emitted << '\n';
+        std::cerr << "Emitted market-data update count: " << emitted << '\n';
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

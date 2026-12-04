@@ -2,10 +2,10 @@
 
 int main() {
     runHeartbeatTests();
-    runQuoteTests();
-    runTradeTests();
+    runMarketDataTests();
+    runOrderRequestTests();
     runSessionControlTests();
     runValidationTests();
     runStreamTests();
-    runNewOrderTests();
+    runOrderResponseTests();
 }

@@ -189,49 +189,49 @@ namespace slipstream::replay {
         return nanoseconds;
     }
 
-    Quote parseQuote(const CsvRow& row, std::uint64_t timestamp_ns) {
+    MarketData parseMarketData(const CsvRow& row, std::uint64_t timestamp_ns) {
         if (row.fields[1] != "Q") {
-            throw std::runtime_error("This is not a valid Quote on line number " + std::to_string(row.line_number));
+            throw std::runtime_error("Expected a market-data row on line number " + std::to_string(row.line_number));
         }
 
-        Quote quote{};
+        MarketData marketData{};
 
-        copySymbol(row.fields[2], quote.symbol, row.line_number);
-        quote.bid_qty = parseQuantity(row.fields[4], row.line_number, "BidQty");
-        quote.bid_px = parsePrice(row.fields[3], row.line_number, "BidPrice");
+        copySymbol(row.fields[2], marketData.symbol, row.line_number);
+        marketData.bid_qty = parseQuantity(row.fields[4], row.line_number, "BidQty");
+        marketData.bid_px = parsePrice(row.fields[3], row.line_number, "BidPrice");
 
-        quote.ask_qty = parseQuantity(row.fields[6], row.line_number, "AskQty");
-        quote.ask_px = parsePrice(row.fields[5], row.line_number, "AskPrice");
+        marketData.ask_qty = parseQuantity(row.fields[6], row.line_number, "AskQty");
+        marketData.ask_px = parsePrice(row.fields[5], row.line_number, "AskPrice");
 
-        quote.ts_ns = timestamp_ns;
+        marketData.ts_ns = timestamp_ns;
 
-        return quote;
+        return marketData;
     }
 
-    Trade parseTrade(const CsvRow& row, std::uint64_t timestamp_ns, std::int64_t trade_id) {
+    OrderRequest orderRequestFromTrade(const CsvRow& row, std::uint64_t timestamp_ns, std::int64_t client_order_id) {
         if (row.fields[1] != "T") {
-            throw std::runtime_error("This is not a valid Trade on line number " + std::to_string(row.line_number));
+            throw std::runtime_error("Expected a historical trade row on line number " + std::to_string(row.line_number));
         }
 
-        Trade trade{};
+        OrderRequest request{};
 
-        copySymbol(row.fields[2], trade.symbol, row.line_number);
-        trade.ts_ns = timestamp_ns;
+        copySymbol(row.fields[2], request.symbol, row.line_number);
+        request.ts_ns = timestamp_ns;
 
-        trade.qty = parseQuantity(row.fields[8], row.line_number, "Qty");
-        trade.px = parsePrice(row.fields[7], row.line_number, "Price");
-        trade.id = trade_id;
+        request.qty = parseQuantity(row.fields[8], row.line_number, "Qty");
+        request.limit_px = parsePrice(row.fields[7], row.line_number, "Price");
+        request.client_order_id = client_order_id;
 
         if (row.fields[9] == "B") {
-            trade.aggressor = Aggressor::BUY;
+            request.side = OrderSide::BUY;
         } else if (row.fields[9] == "S") {
-            trade.aggressor = Aggressor::SELL;
+            request.side = OrderSide::SELL;
         } else if (row.fields[9] == "?") {
-            trade.aggressor = Aggressor::UNKNOWN;
+            request.side = OrderSide::UNKNOWN;
         } else {
-            throw std::runtime_error("Invalid aggressor for Trade on line number " + std::to_string(row.line_number));
+            throw std::runtime_error("Invalid Aggressor in historical trade row on line number " + std::to_string(row.line_number));
         }
 
-        return trade;
+        return request;
     }
 }

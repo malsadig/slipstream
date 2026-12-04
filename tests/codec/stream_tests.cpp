@@ -22,8 +22,8 @@ namespace {
             }
         },
         StreamFixture {
-            fixtures::quoteBytes,
-            Quote{
+            fixtures::marketDataBytes,
+            MarketData{
                 .symbol = "somesymbol",
                 .ts_ns = fixtures::timestamp,
                 .bid_qty = 0,
@@ -33,14 +33,14 @@ namespace {
             }
         },
         StreamFixture {
-            fixtures::tradeBytes,
-            Trade {
+            fixtures::orderRequestBytes,
+            OrderRequest {
                 .symbol = "somesymbol",
                 .ts_ns = fixtures::timestamp,
                 .qty = 100,
-                .px = 100000,
-                .aggressor = Aggressor::BUY,
-                .id = 42,
+                .limit_px = 100000,
+                .side = OrderSide::BUY,
+                .client_order_id = 42,
             }
         },
         StreamFixture {
@@ -51,13 +51,13 @@ namespace {
             }
         },
         StreamFixture {
-            fixtures::newOrderBytes,
-            NewOrder {
-                .client_order_id = 0x1112131415161718ULL,
+            fixtures::orderResponseBytes,
+            OrderResponse {
+                .order_id = 0x1112131415161718ULL,
                 .symbol = "somesymbol",
                 .status = OrderStatus::ACCEPTED,
                 .ts_ns = fixtures::timestamp,
-                .trade_id = 42,
+                .client_order_id = 42,
                 .side = OrderSide::SELL,
                 .qty = 100,
                 .limit_px = 100000,
@@ -166,19 +166,19 @@ namespace {
         invalidLength[0] = std::byte{0x07};
         assertStreamError(invalidLength, CodecError::INVALID_BODY_LENGTH);
 
-        auto invalidAggressor = fixtures::tradeBytes;
-        invalidAggressor[36] = std::byte{0x58}; // 'X' in the aggressor field.
-        assertStreamError(invalidAggressor, CodecError::INVALID_FIELD);
+        auto invalidOrderSide = fixtures::orderRequestBytes;
+        invalidOrderSide[36] = std::byte{0x58}; // 'X' in the side field.
+        assertStreamError(invalidOrderSide, CodecError::INVALID_FIELD);
 
         auto invalidState = fixtures::sessionControlBytes;
         invalidState[12] = std::byte{0xFF};
         assertStreamError(invalidState, CodecError::INVALID_FIELD);
 
-        auto invalidStatus = fixtures::newOrderBytes;
+        auto invalidStatus = fixtures::orderResponseBytes;
         invalidStatus[24] = std::byte{0x58};
         assertStreamError(invalidStatus, CodecError::INVALID_FIELD);
 
-        auto invalidSide = fixtures::newOrderBytes;
+        auto invalidSide = fixtures::orderResponseBytes;
         invalidSide[41] = std::byte{0x3F};
         assertStreamError(invalidSide, CodecError::INVALID_FIELD);
     }

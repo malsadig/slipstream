@@ -12,13 +12,13 @@
 int main(int argc, char* argv[]) {
     if (argc >= 3 && std::string_view{argv[2]} == "--tcp") {
         return slipstream::replay::runTcpReplay(
-            argc, argv, MessageType::TRADE
+            argc, argv, MessageType::ORDER_REQUEST
         );
     }
     if (argc != 4 && (argc != 5 || std::string_view(argv[4]) != "--no-wait")) {
         std::cerr
             << "Usage:\n"
-            << "  oe_client <input.csv> <trades.bin> <responses.bin> [--no-wait]\n"
+            << "  oe_client <input.csv> <requests.bin> <responses.bin> [--no-wait]\n"
             << "  oe_client <input.csv> --tcp <host> <port> "
             "--start-at-ns <unix-ns>" << '\n';
         return 1;
@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
 
         const auto rows = slipstream::replay::readCsvRows(input);
 
-        slipstream::replay::validateNewOrders(responses);
+        slipstream::replay::validateOrderResponses(responses);
 
         std::ofstream output(argv[2], std::ios::binary);
 
@@ -52,10 +52,10 @@ int main(int argc, char* argv[]) {
         const auto start = std::chrono::system_clock::now();
 
         const auto emitted = slipstream::replay::replayRows(
-            rows, MessageType::TRADE, output, start, paced
+            rows, MessageType::ORDER_REQUEST, output, start, paced
         );
 
-        std::cerr << "Emitted trade count: " << emitted << '\n';
+        std::cerr << "Emitted order request count: " << emitted << '\n';
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

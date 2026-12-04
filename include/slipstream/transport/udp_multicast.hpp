@@ -10,11 +10,11 @@
 
 namespace slipstream::transport {
     inline constexpr std::size_t kUdpSequenceBytes = 8;
-    inline constexpr std::size_t kUdpQuoteBytes = kUdpSequenceBytes + kQuoteWireSize;
+    inline constexpr std::size_t kUdpMarketDataBytes = kUdpSequenceBytes + kMarketDataWireSize;
 
-    struct SequencedBytes {
+    struct SequencedMarketData {
         std::uint64_t sequence;
-        Quote quote;
+        MarketData market_data;
     };
 
     UniqueFd makeMulticastReceiver(
@@ -29,11 +29,11 @@ namespace slipstream::transport {
         const std::string& interface
     );
 
-    void sendUdpQuote(
+    void sendUdpMarketData(
         int fd,
         std::uint64_t sequence,
         std::span<const std::byte> frame
     );
 
-    SequencedBytes decodeUdpQuote(std::span<const std::byte> packet);
+    SequencedMarketData decodeUdpMarketData(std::span<const std::byte> packet);
 }

@@ -1,12 +1,12 @@
 #include "config.hpp"
 #include "slipstream/transport/unique_fd.hpp"
 #include "slipstream/transport/tcp_socket.hpp"
-#include "trading/l1_handler.hpp"
+#include "trading/order_gateway.hpp"
 #include "feed_loop.hpp"
 #include "reporting/async_reporter.hpp"
 #include "trading/decision_engine.hpp"
-#include "tcp_order_sink.hpp"
-#include "reporting/execution_report.hpp"
+#include "tcp_response_sink.hpp"
+#include "reporting/order_report.hpp"
 #include "reporting/latency_samples.hpp"
 #include "slipstream/transport/udp_multicast.hpp"
 
@@ -102,21 +102,21 @@ int main(int argc, char* argv[]) {
                 auto oeConnection = transport::acceptTcpClient(oeListener);
                 std::cerr << "OE accepted (fd=" << oeConnection.get() << ")\n";
 
-                TcpOrderSink orders{oeConnection.get()};
+                TcpResponseSink responses{oeConnection.get()};
 
-                L1Handler handler{
+                OrderGateway gateway{
                     symbol,
                     config->vwap_window_ns,
                     config->vwap_capacity,
                     reporter,
                     decisions,
-                    orders,
+                    responses,
                     latencies
                 };
 
                 runFeeds(
                     mdConnection, oeConnection,
-                    handler, reporter.failureFd(), orders, udp_md
+                    gateway, reporter.failureFd(), responses, udp_md
                 );
             } catch (...) {
                 processing_error = std::current_exception();
@@ -134,7 +134,7 @@ int main(int argc, char* argv[]) {
 
             const auto latency_summary = latencies.summarize();
 
-            printExecutionReport(
+            printOrderReport(
                 std::cout,
                 symbol,
                 decisions,

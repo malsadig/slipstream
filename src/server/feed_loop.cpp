@@ -1,7 +1,7 @@
 #include "feed_loop.hpp"
 #include "slipstream/stream_decoder.hpp"
-#include "trading/l1_handler.hpp"
-#include "trading/order_sink.hpp"
+#include "trading/order_gateway.hpp"
+#include "trading/response_sink.hpp"
 #include "slipstream/transport/udp_multicast.hpp"
 
 #include <array>
@@ -34,7 +34,7 @@ namespace slipstream::server {
                 return fd_;
             }
 
-            bool consume(short events, L1Handler& handler) {
+            bool consume(short events, OrderGateway& gateway) {
                 if (events & POLLNVAL) {
                     fd_ = -1;
                     return false;
@@ -62,14 +62,14 @@ namespace slipstream::server {
                 
                 if (count == 0) {
                     fd_ = -1;
-                    return finishLine(handler);
+                    return finishLine(gateway);
                 }
 
                 for (auto i{0uz}; i < static_cast<std::size_t>(count); ++i) {
                     const char c = bytes[i];
 
                     if (c == '\n') {
-                        if (finishLine(handler)) {
+                        if (finishLine(gateway)) {
                             return true;
                         }
                     } else if (!overlong_) {
@@ -83,7 +83,7 @@ namespace slipstream::server {
                 return false;
             }
         private:
-            bool finishLine(L1Handler& handler) {
+            bool finishLine(OrderGateway& gateway) {
                 if (overlong_) {
                     used_ = 0;
                     overlong_ = false;
@@ -114,7 +114,7 @@ namespace slipstream::server {
                     return false;
                 }
 
-                handler.onControl(control);
+                gateway.onControl(control);
                 return control.state == SessionState::CLOSE;
             }
 
@@ -126,7 +126,7 @@ namespace slipstream::server {
     }
 
     void runFeeds(const transport::UniqueFd& md, const transport::UniqueFd& oe,
-        L1Handler& handler, int failure_fd, IOrderSink& orders,
+        OrderGateway& gateway, int failure_fd, IResponseSink& responses,
         bool udp_md) {
         ConsoleInput console;
 
@@ -179,7 +179,7 @@ namespace slipstream::server {
                 fail("Reporter", "output failure or invalid control descriptor");
             }
 
-            if (console.consume(sockets[3].revents, handler)) {
+            if (console.consume(sockets[3].revents, gateway)) {
                 return; // CLOSE: existing owner cleans up sockets and reporter.
             }
             sockets[3].fd = console.fd();
@@ -195,8 +195,8 @@ namespace slipstream::server {
                     continue;
                 }
 
-                const bool market_data = i == 0;
-                const bool datagram = udp_md && market_data;
+                const bool is_market_data = i == 0;
+                const bool datagram = udp_md && is_market_data;
 
                 ssize_t received;
                 do {
@@ -225,11 +225,11 @@ namespace slipstream::server {
 
                 if (datagram) {
                     if (received != static_cast<ssize_t>(
-                            slipstream::transport::kUdpQuoteBytes)) {
+                            slipstream::transport::kUdpMarketDataBytes)) {
                         fail("MD", "invalid UDP datagram size");
                     }
 
-                    const auto packet = slipstream::transport::decodeUdpQuote(
+                    const auto packet = slipstream::transport::decodeUdpMarketData(
                         std::span<const std::byte>{
                             buffer.data(), static_cast<std::size_t>(received)
                         }
@@ -248,7 +248,7 @@ namespace slipstream::server {
                     }
 
                     last_md_sequence = packet.sequence;
-                    handler.onQuote(packet.quote);
+                    gateway.onMarketData(packet.market_data);
                     continue;
                 }
 
@@ -272,20 +272,20 @@ namespace slipstream::server {
                 );
 
                 for (const auto& message : result.messages) {
-                    if (market_data) {
-                        const auto* quote = std::get_if<Quote>(&message);
-                        if (!quote) {
-                            throw std::runtime_error("MD requires Quote messages");
+                    if (is_market_data) {
+                        const auto* market_data = std::get_if<MarketData>(&message);
+                        if (!market_data) {
+                            throw std::runtime_error("MD requires MarketData messages");
                         }
-                        handler.onQuote(*quote);
+                        gateway.onMarketData(*market_data);
                         continue;
                     }
 
                     next_stale = received_at + stale_interval;
-                    if (const auto* trade = std::get_if<Trade>(&message)) {
-                        handler.onTrade(*trade, received_at);
+                    if (const auto* request = std::get_if<OrderRequest>(&message)) {
+                        gateway.onOrderRequest(*request, received_at);
                     } else if (!std::holds_alternative<Heartbeat>(message)) {
-                        throw std::runtime_error("OE requires Trade or Heartbeat messages");
+                        throw std::runtime_error("OE requires OrderRequest or Heartbeat messages");
                     }
                 }
 
@@ -297,7 +297,7 @@ namespace slipstream::server {
             if (Clock::now() >= next_stale) {
                 std::cerr << "OE stale: no message for at least 5 seconds\n";
 
-                orders.send(Heartbeat{});
+                responses.send(Heartbeat{});
 
                 next_stale = Clock::now() + stale_interval;
             }

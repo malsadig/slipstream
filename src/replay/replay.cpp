@@ -40,8 +40,8 @@ namespace slipstream::replay {
     std::size_t replayRows(const std::vector<CsvRow>& rows, std::span<const std::uint64_t> offsets,
         MessageType selection, const FrameWriter& write_frame,
         std::chrono::system_clock::time_point replay_start, bool paced, const ReplayWait& wait) {
-        if (selection != MessageType::QUOTE && selection != MessageType::TRADE) {
-            throw std::runtime_error("Selection must be of type QUOTE or TRADE.");
+        if (selection != MessageType::MARKET_DATA && selection != MessageType::ORDER_REQUEST) {
+            throw std::runtime_error("Selection must be of type MARKET_DATA or ORDER_REQUEST.");
         }
 
         if (offsets.size() != rows.size()) {
@@ -58,7 +58,7 @@ namespace slipstream::replay {
 
         std::uint64_t start = start_count;
 
-        std::array<std::byte, kQuoteWireSize> buffer{};
+        std::array<std::byte, kMarketDataWireSize> buffer{};
 
         std::size_t emittedFrames{0};
 
@@ -86,8 +86,8 @@ namespace slipstream::replay {
                     "Invalid row type at line " + std::to_string(row.line_number));
             }
 
-            if ((selection == MessageType::QUOTE && type == "T") ||
-                (selection == MessageType::TRADE && type == "Q")) {
+            if ((selection == MessageType::MARKET_DATA && type == "T") ||
+                (selection == MessageType::ORDER_REQUEST && type == "Q")) {
                 continue;
             }
 
@@ -95,16 +95,16 @@ namespace slipstream::replay {
 
             EncodeResult result{};
 
-            if (selection == MessageType::QUOTE) {
-                const auto quote = parseQuote(row, timestamp_ns);
-                result = encode(quote, buffer);
+            if (selection == MessageType::MARKET_DATA) {
+                const auto marketData = parseMarketData(row, timestamp_ns);
+                result = encode(marketData, buffer);
             } else {
-                const auto trade = parseTrade(
+                const auto request = orderRequestFromTrade(
                     row,
                     timestamp_ns,
                     static_cast<std::int64_t>(idx + 1)
                 );
-                result = encode(trade, buffer);
+                result = encode(request, buffer);
             }
 
             if (result.error != CodecError::NONE) {
@@ -119,12 +119,12 @@ namespace slipstream::replay {
             write_frame(std::span<const std::byte>{buffer}.first(result.bytes_written));
             ++emittedFrames;
 
-            std::string line = selection == MessageType::QUOTE ? "[MD]" : "[OE]";
+            std::string line = selection == MessageType::MARKET_DATA ? "[MD]" : "[OE]";
 
             line += " replay_ts_ns=" + std::to_string(timestamp_ns);
 
-            if (selection == MessageType::TRADE) {
-                line += " trade_id=" + std::to_string(idx + 1);
+            if (selection == MessageType::ORDER_REQUEST) {
+                line += " client_order_id=" + std::to_string(idx + 1);
             }
 
             line += " source_csv=";
@@ -175,7 +175,7 @@ namespace slipstream::replay {
         return emitted;
     }
 
-    void validateNewOrders(std::istream& input) {
+    void validateOrderResponses(std::istream& input) {
         StreamDecoder decoder{};
         StreamDecodeResult result{};
         std::array<std::byte, 64> buffer{};
@@ -200,8 +200,8 @@ namespace slipstream::replay {
                 }
 
                 for (const auto& message : result.messages) {
-                    if (!std::holds_alternative<NewOrder>(message)) {
-                        throw std::runtime_error("Expected a NewOrder response.");
+                    if (!std::holds_alternative<OrderResponse>(message)) {
+                        throw std::runtime_error("Expected an OrderResponse message.");
                     }
                 }
             }

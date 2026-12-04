@@ -19,8 +19,8 @@ namespace fixtures {
         std::byte{0x02}, std::byte{0x01}
     };
 
-    constexpr std::array<std::byte, kQuoteWireSize> quoteBytes{
-        // Header: body length = 44, type = Quote, version = 1
+    constexpr std::array<std::byte, kMarketDataWireSize> marketDataBytes{
+        // Header: body length = 44, type = MarketData, version = 1
         std::byte{0x2C}, std::byte{0x00},
         std::byte{0x01}, std::byte{0x01},
 
@@ -59,8 +59,8 @@ namespace fixtures {
         std::byte{0x00}, std::byte{0x00}
     };
 
-    constexpr std::array<std::byte, kTradeWireSize> tradeBytes{
-        // Header: body length = 41, type = Trade, version = 1
+    constexpr std::array<std::byte, kOrderRequestWireSize> orderRequestBytes{
+        // Header: body length = 41, type = OrderRequest, version = 1
         std::byte{0x29}, std::byte{0x00},
         std::byte{0x02}, std::byte{0x01},
 
@@ -88,10 +88,10 @@ namespace fixtures {
         std::byte{0x00}, std::byte{0x00},
         std::byte{0x00}, std::byte{0x00},
 
-        // aggressor: 'B' = ASCII 0x42
+        // side: 'B' = ASCII 0x42
         std::byte{0x42},
 
-        // id: 42 = 0x2A
+        // client_order_id: 42 = 0x2A
         std::byte{0x2A}, std::byte{0x00},
         std::byte{0x00}, std::byte{0x00},
         std::byte{0x00}, std::byte{0x00},
@@ -113,12 +113,12 @@ namespace fixtures {
         std::byte{0x01}
     };
 
-    constexpr std::array<std::byte, kNewOrderWireSize> newOrderBytes {
-        // Header: body length = 50, type = New Order, version = 1
+    constexpr std::array<std::byte, kOrderResponseWireSize> orderResponseBytes {
+        // Header: body length = 50, type = OrderResponse, version = 1
         std::byte{0x32}, std::byte{0x00},
         std::byte{0x0A}, std::byte{0x01},
 
-        // Client Order Id: 0x1112131415161718ULL
+        // order_id: 0x1112131415161718ULL
         std::byte{0x18}, std::byte{0x17},
         std::byte{0x16}, std::byte{0x15},
         std::byte{0x14}, std::byte{0x13},
@@ -141,7 +141,7 @@ namespace fixtures {
         std::byte{0x04}, std::byte{0x03},
         std::byte{0x02}, std::byte{0x01},
 
-        // trade_id: 42 = 0x2A
+        // client_order_id: 42 = 0x2A
         std::byte{0x2A}, std::byte{0x00},
         std::byte{0x00}, std::byte{0x00},
         std::byte{0x00}, std::byte{0x00},

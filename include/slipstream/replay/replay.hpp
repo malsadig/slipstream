@@ -28,5 +28,5 @@ namespace slipstream::replay {
         std::ostream& output, std::chrono::system_clock::time_point replay_start,
         bool paced = true, const ReplayWait& wait = {});
 
-    void validateNewOrders(std::istream& input);
+    void validateOrderResponses(std::istream& input);
 }

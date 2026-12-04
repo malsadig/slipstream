@@ -37,12 +37,12 @@ target_link_libraries(slipstream PRIVATE slipstream_server)
 add_executable(codec_tests
     tests/codec/test_main.cpp
     tests/codec/heartbeat_tests.cpp
-    tests/codec/quote_tests.cpp
-    tests/codec/trade_tests.cpp
+    tests/codec/market_data_tests.cpp
+    tests/codec/order_request_tests.cpp
     tests/codec/session_control_tests.cpp
     tests/codec/validation_tests.cpp
     tests/codec/stream_tests.cpp
-    tests/codec/new_order_tests.cpp
+    tests/codec/order_response_tests.cpp
 )
 target_link_libraries(codec_tests PRIVATE slipstream_codec)
 
@@ -82,9 +82,9 @@ add_executable(vwap_tests tests/server/vwap_tests.cpp)
 target_link_libraries(vwap_tests PRIVATE slipstream_server)
 add_test(NAME vwap_tests COMMAND vwap_tests)
 
-add_executable(l1_handler_tests tests/server/l1_handler_tests.cpp)
-target_link_libraries(l1_handler_tests PRIVATE slipstream_server)
-add_test(NAME l1_handler_tests COMMAND l1_handler_tests)
+add_executable(order_gateway_tests tests/server/order_gateway_tests.cpp)
+target_link_libraries(order_gateway_tests PRIVATE slipstream_server)
+add_test(NAME order_gateway_tests COMMAND order_gateway_tests)
 
 add_executable(report_queue_tests tests/server/report_queue_tests.cpp)
 target_link_libraries(report_queue_tests PRIVATE slipstream_server)

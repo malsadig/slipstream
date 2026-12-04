@@ -22,7 +22,7 @@ struct EncodeResult {
     std::size_t bytes_written{};
 };
 
-using Message = std::variant<Heartbeat, Quote, Trade, SessionControl, NewOrder>;
+using Message = std::variant<Heartbeat, MarketData, OrderRequest, SessionControl, OrderResponse>;
 
 enum class DecodeStatus {
     COMPLETE,
@@ -40,13 +40,13 @@ struct DecodeResult {
 // Each overload writes a complete frame: header + body.
 [[nodiscard]] EncodeResult encode(const Heartbeat& message, std::span<std::byte> output);
 
-[[nodiscard]] EncodeResult encode(const Quote& message, std::span<std::byte> output);
+[[nodiscard]] EncodeResult encode(const MarketData& message, std::span<std::byte> output);
 
-[[nodiscard]] EncodeResult encode(const Trade& message, std::span<std::byte> output);
+[[nodiscard]] EncodeResult encode(const OrderRequest& message, std::span<std::byte> output);
 
 [[nodiscard]] EncodeResult encode(const SessionControl& message, std::span<std::byte> output);
 
-[[nodiscard]] EncodeResult encode(const NewOrder& message, std::span<std::byte> output);
+[[nodiscard]] EncodeResult encode(const OrderResponse& message, std::span<std::byte> output);
 
 // Attempts to decode the first frame in input.
 [[nodiscard]] DecodeResult decodeOne(std::span<const std::byte> input);

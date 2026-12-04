@@ -11,7 +11,7 @@ static ReportSnapshot makeReport(std::uint64_t id) {
     ReportSnapshot report{};
     report.ts_ns = id;
     report.symbol = {'S', 'Y', 'N', 'T', 'H', '1'};
-    report.window_quotes = id + 1;
+    report.window_updates = id + 1;
     report.vwap_px = -static_cast<std::int64_t>(id);
     report.has_vwap = (id % 2 != 0);
     return report;

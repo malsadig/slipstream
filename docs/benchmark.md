@@ -2,7 +2,7 @@
 
 [Back to the README](../README.md)
 
-This benchmark measures internal tick-to-order latency in `slipstream`: how long it takes to turn a received `Trade` into a sent `NewOrder` response. The server and both replay clients run on the same machine against a generated, paced workload, comparing TCP and UDP multicast on the market-data leg while order entry stays on TCP. The [benchmark harness](../bench/benchmark_tcp.py) uses only the Python standard library.
+This benchmark measures internal order-request-to-response latency in `slipstream`: how long it takes to turn a received `OrderRequest` into a sent `OrderResponse`. The server and both replay clients run on the same machine against a generated, paced workload, comparing TCP and UDP multicast on the market-data leg while order entry stays on TCP. The [benchmark harness](../bench/benchmark_tcp.py) uses only the Python standard library.
 
 ## Build and run.
 
@@ -22,40 +22,40 @@ The harness checks that `--build-dir` (default `build-release`) was configured w
 
 Defaults are TCP on ports `14200` (MD) and `14300` (OE), and multicast group `239.255.0.1` on interface `127.0.0.1` (`--md-interface` expects an IPv4 address rather than an interface name). Using distinct ports on back-to-back runs avoids `TIME_WAIT` port reuse collisions. Optional `--feed-cpu`, `--reporter-cpu`, `--md-cpu`, `--oe-cpu`, and `--harness-cpu` flags pin individual threads/processes via `sched_setaffinity`.
 
-Each run writes its generated `input.csv`, process stdout/stderr logs, `CMakeCache.txt`, and `summary.json` under `--output-root` (default `tmp/bench-<transport>-*`). Before writing `summary.json`, the harness verifies zero exit codes across all three processes, 113 selected `Quote` reports, 2,500 accepted orders, 2,500 rejected orders, and 5,000 latency samples.
+Each run writes its generated `input.csv`, process stdout/stderr logs, `CMakeCache.txt`, and `summary.json` under `--output-root` (default `tmp/bench-<transport>-*`). Before writing `summary.json`, the harness verifies zero exit codes across all three processes, 113 selected `MarketData` reports, 2,500 accepted orders, 2,500 rejected orders, and 5,000 latency samples. The summary identifies the metric as `order-request-to-response` and records its server-side timing scope; workload counts use `order_requests`, `scheduled_order_requests_per_second`, and `selected_market_data_reports`.
 
 ## Workload
 
 The harness generates a deterministic CSV rather than using `QandT.csv`:
 
-- **Quotes:** `SYNTH1` with bid and ask both at `100.0000` and `100,000` quantity per side. Eleven quotes run from 0 to 200 ms (every 20 ms) to clear warm-up, followed by one quote every 100 ms.
-- **Trades:** 5,000 `SYNTH1` trades starting at 500 ms and spaced 2 ms apart (500 trades/s) at price `100.0000`, cycling `BUY 100`, `BUY 101`, `SELL 100`, `SELL 101`.
-- **Trailing quote:** One `OTHER` quote 500 ms after the final trade so in-flight responses finish before the first-EOF shutdown.
+- **Market data:** `SYNTH1` with bid and ask both at `100.0000` and `100,000` quantity per side. Eleven updates run from 0 to 200 ms (every 20 ms) to clear warm-up, followed by one update every 100 ms.
+- **Order requests:** 5,000 simulated `SYNTH1` requests starting at 500 ms and spaced 2 ms apart (500 requests/s), with limit price `100.0000`, cycling `BUY 100`, `BUY 101`, `SELL 100`, `SELL 101`. The harness writes source `T` rows, which `oe_client` converts into requests.
+- **Trailing market data:** One `OTHER` update 500 ms after the final request so in-flight responses finish before the first-EOF shutdown.
 
 | Setting | Value |
 | --- | --- |
 | VWAP window | 100 ms |
-| Maximum trade quantity | 100 |
+| Maximum order quantity | 100 |
 | Band | 0 bps |
 | Participation cap | 1 (100%) |
 | Latency capacity | 5,000 samples |
 
-Every 100-unit trade is accepted and every 101-unit trade fails `--max-quantity`; initial quoted size is large enough that participation never binds, and constant quote prices keep order outcomes independent of minor MD arrival jitter. Checking all 113 selected `Quote` snapshots ensures the MD feed stayed live past warm-up.
+Every 100-unit request is accepted and every 101-unit request fails `--max-quantity`; initial displayed size is large enough that participation never binds, and constant bid/ask prices keep order outcomes independent of minor MD arrival jitter. Checking all 113 selected market-data snapshots ensures the MD feed stayed live past warm-up.
 
 ## Transport behavior
 
 In TCP mode, MD and OE use separate stream connections carrying raw 4-byte-header frames. A clean frame-aligned EOF on either socket ends the server loop and closes the remaining socket.
 
-In UDP multicast mode, only the MD leg changes. Each datagram is 56 bytes: an 8-byte little-endian sequence number (starting at 1 across all symbols) followed by the 48-byte `Quote` frame. `runFeeds` validates the datagram length and strict sequence continuity before calling `L1Handler::onQuote`, the same entry point used by TCP. Any gap, duplicate, or out-of-order sequence aborts the run before touching book or VWAP state. Normal UDP runs end on OE EOF or console `CLOSE`; there is no end-of-stream datagram or MD silence timer, so a dropped final packet or silent publisher is caught externally via the quote count check rather than in-band.
+In UDP multicast mode, only the MD leg changes. Each datagram is 56 bytes: an 8-byte little-endian sequence number (starting at 1 across all symbols) followed by the 48-byte `MarketData` frame. `runFeeds` validates the datagram length and strict sequence continuity before calling `OrderGateway::onMarketData`, the same entry point used by TCP. Any gap, duplicate, or out-of-order sequence aborts the run before touching top-of-book or VWAP state. Normal UDP runs end on OE EOF or console `CLOSE`; there is no end-of-stream datagram or MD silence timer, so a dropped final packet or silent publisher is caught externally via the market-data count check rather than in-band.
 
 ## What the timer measures
 
-`tick-to-order` uses `std::chrono::steady_clock` inside `slipstream`:
+`order-request-to-response` uses `std::chrono::steady_clock` inside `slipstream`:
 
-- **Start:** Immediately after `recv()` supplies the final bytes of a `Trade` frame, before stream decoding.
-- **Stop:** Immediately after the synchronous `NewOrder` `send()` finishes writing the response frame to the local TCP socket.
+- **Start:** Immediately after `recv()` supplies the final bytes of an `OrderRequest` frame, before stream decoding.
+- **Stop:** Immediately after the synchronous `OrderResponse` `send()` finishes writing the response frame to the local TCP socket.
 
-The interval covers stream decoding, symbol filtering, decision checks, `NewOrder` construction/encoding, and the non-blocking `send()` syscall. It excludes client transmit time, kernel ingress wait in `poll()`, the `recv()` syscall itself, and client receipt of the response. If one `recv()` completes multiple `Trade` frames, they share that read's timestamp, so later trades in the batch include earlier dispatch work. Both accepted and rejected `NewOrder` responses are recorded; pre-warmup trades, halted trades, other symbols, heartbeats, and session-control messages are not.
+The interval covers stream decoding, symbol filtering, decision checks, `OrderResponse` construction/encoding, and the non-blocking `send()` syscall. It excludes client transmit time, kernel ingress wait in `poll()`, the `recv()` syscall itself, and client receipt of the response. If one `recv()` completes multiple `OrderRequest` frames, they share that read's timestamp, so later requests in the batch include earlier dispatch work. Both accepted and rejected `OrderResponse` messages are recorded; pre-warmup requests, halted requests, other symbols, heartbeats, and session-control messages are not.
 
 Durations are stored as `uint64_t` nanoseconds in a startup-allocated buffer and sorted at exit to compute nearest-rank percentiles (`ceil(N * p)`).
 
@@ -69,6 +69,8 @@ Durations are stored as `uint64_t` nanoseconds in a startup-allocated buffer and
 | Transport | Loopback (`127.0.0.1`; multicast group `239.255.0.1`) |
 | Logging | Server and client logs enabled, redirected to files |
 
+The historical results below use the same timing boundaries as the current `order-request-to-response` metric; the terminology update does not change their values.
+
 Initial TCP baseline (2026-11-28, 5,000 samples): **p50 48.127 µs**, **p99 114.690 µs**, **p99.9 139.023 µs**.
 
 Back-to-back transport comparison (2026-11-29, identical binaries and generated input, 5,000 samples per run):
@@ -79,11 +81,11 @@ Back-to-back transport comparison (2026-11-29, identical binaries and generated 
 | p99 | 103.481 µs | 102.127 µs |
 | p99.9 | 153.515 µs | 132.981 µs |
 
-Medians sit around 41-45 µs, well inside the 2 ms spacing between trades. Similar numbers across TCP and UDP multicast are expected here because the timed `Trade` -> `NewOrder` path stays on TCP in both runs while quotes arrive once every 100 ms. File-redirected logging stays enabled throughout, and over 5,000 samples p99.9 is the 4,995th sample, so ~10-20 µs tail differences fall within single-run OS scheduling variance on a shared machine.
+Medians sit around 41-45 µs, well inside the 2 ms spacing between requests. Similar numbers across TCP and UDP multicast are expected here because the timed `OrderRequest` -> `OrderResponse` path stays on TCP in both runs while market data arrives once every 100 ms. File-redirected logging stays enabled throughout, and over 5,000 samples p99.9 is the 4,995th sample, so ~10-20 µs tail differences fall within single-run OS scheduling variance on a shared machine.
 
 ## Profiling and flame graph
 
-To capture user-space call stacks with `perf` on the 5,000-trade TCP workload without stripping symbols:
+To capture user-space call stacks with `perf` on the 5,000-request TCP workload without stripping symbols:
 
 ```bash
 cmake -S . -B build-profile -DCMAKE_BUILD_TYPE=Release \
@@ -110,7 +112,7 @@ perl tmp/FlameGraph/flamegraph.pl \
 
 ## Optimization experiments
 
-After inspecting the flame graph, I tested three server changes sequentially on 2026-11-29. Each experiment ran three interleaved pairs (`control/candidate`, `candidate/control`, `control/candidate`) on the same 5,000-trade TCP workload with `-O3 -DNDEBUG`, identical client binaries, fresh ports, and no profiler attached. Each candidate builds on the previous one, and all three changes (along with bulk `pending_.insert` appends in `StreamDecoder`) are kept on `main`.
+After inspecting the flame graph, I tested three server changes sequentially on 2026-11-29. Each experiment ran three interleaved pairs (`control/candidate`, `candidate/control`, `control/candidate`) on the same 5,000-request TCP workload with `-O3 -DNDEBUG`, identical client binaries, fresh ports, and no profiler attached. Each candidate builds on the previous one, and all three changes (along with bulk `pending_.insert` appends in `StreamDecoder`) are kept on `main`.
 
 ### 1. Reusing decoder output batches
 
@@ -142,9 +144,9 @@ I replaced the per-message `std::find` scan for a terminating `'\0'` in the 12-b
 
 Across run medians, p50 dropped 2.6%, p99 dropped 26.8% (improving in all three pairs), and p99.9 dropped 12.8%.
 
-### 3. Caching VWAP on quote updates
+### 3. Caching VWAP on market-data updates
 
-`L1Handler` previously recomputed the 128-bit `sum_ / size_` division on every `Trade` decision as well as on every `Quote` report. Caching `vwap_.value()` on each selected `Quote` (including empty-window updates after eviction) avoids repeating the division per trade.
+`OrderGateway` previously recomputed the 128-bit `sum_ / size_` division on every `OrderRequest` decision as well as on every `MarketData` report. Caching `vwap_.value()` on each selected `MarketData` (including empty-window updates after eviction) avoids repeating the division per request.
 
 | Run | Server | p50 | p99 | p99.9 |
 | --- | --- | ---: | ---: | ---: |

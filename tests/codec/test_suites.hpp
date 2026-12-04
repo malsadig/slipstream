@@ -1,9 +1,9 @@
 #pragma once
 
 void runHeartbeatTests();
-void runQuoteTests();
-void runTradeTests();
+void runMarketDataTests();
+void runOrderRequestTests();
 void runSessionControlTests();
 void runValidationTests();
 void runStreamTests();
-void runNewOrderTests();
+void runOrderResponseTests();

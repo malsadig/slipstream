@@ -30,7 +30,9 @@ namespace slipstream::replay {
 
     std::uint64_t parseTimeOfDayNs(std::string_view text, std::size_t line_number);
 
-    Quote parseQuote(const CsvRow& row, std::uint64_t timestamp_ns);
+    MarketData parseMarketData(const CsvRow& row, std::uint64_t timestamp_ns);
 
-    Trade parseTrade(const CsvRow& row, std::uint64_t timestamp_ns, std::int64_t trade_id);
+    // Convert a historical T row into a simulated order request. The source trade's
+    // Price, Qty, and Aggressor become the request's limit price, quantity, and side.
+    OrderRequest orderRequestFromTrade(const CsvRow& row, std::uint64_t timestamp_ns, std::int64_t client_order_id);
 }

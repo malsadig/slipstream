@@ -1,8 +1,8 @@
 #pragma once
 
 #include "slipstream/messages.hpp"
-#include "trading/l1_book.hpp"
-#include "trading/quote_contribution.hpp"
+#include "trading/top_of_book.hpp"
+#include "trading/market_data_contribution.hpp"
 
 #include <limits>
 #include <optional>
@@ -23,12 +23,12 @@ namespace slipstream::server {
             }
         }
 
-        void onQuote(const QuoteContribution& contribution) {
-            if (contribution.total_qty > std::numeric_limits<std::uint64_t>::max() - market_qty_) {
-                throw std::overflow_error("Cumulative quoted quantity overflow");
+        void onMarketData(const MarketDataContribution& contribution) {
+            if (contribution.total_qty > std::numeric_limits<std::uint64_t>::max() - displayed_qty_) {
+                throw std::overflow_error("Cumulative displayed quantity overflow");
             }
 
-            market_qty_ += contribution.total_qty;
+            displayed_qty_ += contribution.total_qty;
             if (contribution.price) {
                 session_sum_ += *contribution.price;
                 ++session_count_;
@@ -36,20 +36,20 @@ namespace slipstream::server {
         }
 
         [[nodiscard]] OrderStatus decide(
-            const Trade& trade,
-            const L1Book& book,
+            const OrderRequest& request,
+            const TopOfBook& top_of_book,
             std::optional<std::int64_t> vwap
         ) {
-            if (trade.aggressor != Aggressor::BUY && trade.aggressor != Aggressor::SELL) {
-                throw std::runtime_error("Cannot decide a trade without a BUY or SELL aggressor");
+            if (request.side != OrderSide::BUY && request.side != OrderSide::SELL) {
+                throw std::runtime_error("Cannot decide an order request without a BUY or SELL side");
             }
 
-            if (trade.qty == 0 || trade.qty > max_quantity_ || !vwap) {
+            if (request.qty == 0 || request.qty > max_quantity_ || !vwap) {
                 return OrderStatus::REJECTED;
             }
 
-            const bool buy = trade.aggressor == Aggressor::BUY;
-            const auto& level = buy ? book. ask : book.bid;
+            const bool buy = request.side == OrderSide::BUY;
+            const auto& level = buy ? top_of_book.ask : top_of_book.bid;
 
             if (!level || level->qty == 0) {
                 return OrderStatus::REJECTED;
@@ -60,43 +60,43 @@ namespace slipstream::server {
             const Wide factor = buy ? band_denominator - band_ : band_denominator + band_;
 
             const Wide threshold = static_cast<Wide>(*vwap) * factor;
-            const Wide quoted_price = static_cast<Wide>(level->px) * band_denominator;
+            const Wide displayed_price = static_cast<Wide>(level->px) * band_denominator;
 
-            const bool band_ok = buy ? quoted_price <= threshold : quoted_price >= threshold;
-            const bool crosses = buy ? trade.px >= level->px : trade.px <= level->px;
+            const bool band_ok = buy ? displayed_price <= threshold : displayed_price >= threshold;
+            const bool crosses = buy ? request.limit_px >= level->px : request.limit_px <= level->px;
 
             if (!band_ok || !crosses) {
                 return OrderStatus::REJECTED;
             }
 
-            const Wide candidate = static_cast<Wide>(accepted_qty_) + trade.qty;
+            const Wide candidate = static_cast<Wide>(accepted_qty_) + request.qty;
 
-            if (candidate * 10'000 > static_cast<Wide>(market_qty_) * cap_) {
+            if (candidate * 10'000 > static_cast<Wide>(displayed_qty_) * cap_) {
                 return OrderStatus::REJECTED;
             }
 
             accepted_qty_ = static_cast<std::uint64_t>(candidate);
 
-            const Wide notional = static_cast<Wide>(trade.px) * trade.qty;
+            const Wide notional = static_cast<Wide>(request.limit_px) * request.qty;
 
             accepted_notional_ += notional;
-            signed_notional_ += buy ? notional : -notional;
+            signed_accepted_notional_ += buy ? notional : -notional;
 
             if (buy) {
-                buy_qty_ += trade.qty;
+                accepted_buy_qty_ += request.qty;
             }
             return OrderStatus::ACCEPTED;
         }
 
-        [[nodiscard]] std::uint64_t marketQty() const noexcept {
-            return market_qty_;
+        [[nodiscard]] std::uint64_t displayedQty() const noexcept {
+            return displayed_qty_;
         }
 
         [[nodiscard]] std::uint64_t acceptedQty() const noexcept {
             return accepted_qty_;
         }
 
-        [[nodiscard]] std::optional<std::int64_t> averageAcceptedPrice() const noexcept {
+        [[nodiscard]] std::optional<std::int64_t> averageAcceptedLimitPrice() const noexcept {
             if (accepted_qty_ == 0) {
                 return std::nullopt;
             }
@@ -116,24 +116,24 @@ namespace slipstream::server {
             );
         }
 
-        [[nodiscard]] Wide signedNotional() const noexcept {
-            return signed_notional_;
+        [[nodiscard]] Wide signedAcceptedNotional() const noexcept {
+            return signed_accepted_notional_;
         }
 
-        [[nodiscard]] std::uint64_t buyQty() const noexcept {
-            return buy_qty_;
+        [[nodiscard]] std::uint64_t acceptedBuyQty() const noexcept {
+            return accepted_buy_qty_;
         }
     private:
         std::uint32_t max_quantity_;
         std::uint32_t band_;
         std::uint32_t cap_;
-        std::uint64_t market_qty_{};
+        std::uint64_t displayed_qty_{};
         std::uint64_t accepted_qty_{};
 
         Wide session_sum_{};
         std::uint64_t session_count_{};
         Wide accepted_notional_{};
-        Wide signed_notional_{}; // BUY notional minus SELL notional.
-        std::uint64_t buy_qty_{};
+        Wide signed_accepted_notional_{}; // Accepted BUY limit notional minus SELL limit notional.
+        std::uint64_t accepted_buy_qty_{};
     };
 }

@@ -102,7 +102,7 @@ namespace slipstream::server {
             symbol = symbol.substr(0, symbol.find('\0'));
 
             output_ << std::dec << "ts_ns=" << report.ts_ns << " symbol=" <<
-                symbol << " window_quotes=" << report.window_quotes << " vwap=";
+                symbol << " window_updates=" << report.window_updates << " vwap=";
 
             if (!report.has_vwap) {
                 output_ << "NA";

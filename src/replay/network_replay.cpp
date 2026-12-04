@@ -133,7 +133,7 @@ namespace slipstream::replay {
                     if (sequence == std::numeric_limits<std::uint64_t>::max()) {
                         throw std::runtime_error("UDP sequence exhausted");
                     }
-                    slipstream::transport::sendUdpQuote(fd, sequence + 1, frame);
+                    slipstream::transport::sendUdpMarketData(fd, sequence + 1, frame);
                     ++sequence;
                 };
             } else {
@@ -144,7 +144,7 @@ namespace slipstream::replay {
 
             std::size_t emitted{};
 
-            if (selection == MessageType::TRADE) {
+            if (selection == MessageType::ORDER_REQUEST) {
                 TcpResponseReader responses{connection.get()};
 
                 emitted = replayRows(
@@ -173,6 +173,6 @@ namespace slipstream::replay {
     }
 
     int runUdpReplay(int argc, char* argv[]) {
-        return runNetworkReplay(argc, argv, MessageType::QUOTE, true);
+        return runNetworkReplay(argc, argv, MessageType::MARKET_DATA, true);
     }
 }

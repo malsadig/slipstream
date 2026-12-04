@@ -13,26 +13,26 @@ namespace slipstream::server {
             }
         }
 
-        void onQuote(std::uint64_t ts_ns) noexcept {
+        void onMarketData(std::uint64_t ts_ns) noexcept {
             if (!first_ts_) {
                 first_ts_ = ts_ns;
             }
 
             latest_ts_ = ts_ns;
 
-            if (observed_quotes_ < 10) {
-                ++observed_quotes_;
+            if (observed_updates_ < 10) {
+                ++observed_updates_;
             }
         }
 
         [[nodiscard]] bool ready() const noexcept {
-            return first_ts_.has_value() && observed_quotes_ >= 10
+            return first_ts_.has_value() && observed_updates_ >= 10
                 && latest_ts_ >= *first_ts_ && latest_ts_ - *first_ts_ >= window_ns_;
         }
     private:
         std::uint64_t window_ns_;
         std::optional<std::uint64_t> first_ts_;
         std::uint64_t latest_ts_{};
-        unsigned observed_quotes_{};
+        unsigned observed_updates_{};
     };
 }

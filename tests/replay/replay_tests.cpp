@@ -30,13 +30,13 @@ static void testReplay() {
     const auto start = std::chrono::system_clock::time_point{1s};
 
     std::vector<std::chrono::steady_clock::time_point> deadlines;
-    std::vector<Trade> trades;
+    std::vector<OrderRequest> requests;
     std::string written;
     const auto write = [&](std::span<const std::byte> frame) {
         const auto decoded = decodeOne(frame);
         assert(decoded.status == DecodeStatus::COMPLETE);
         assert(decoded.bytes_consumed == frame.size());
-        trades.push_back(std::get<Trade>(*decoded.message));
+        requests.push_back(std::get<OrderRequest>(*decoded.message));
         written.append(reinterpret_cast<const char*>(frame.data()), frame.size());
     };
     const auto wait = [&](std::chrono::steady_clock::time_point deadline) {
@@ -44,54 +44,54 @@ static void testReplay() {
         return true;
     };
 
-    const auto count = replayRows(rows, offsets, MessageType::TRADE, write, start, true, wait);
-    assert(count == 2 && trades.size() == 2);
-    assert(trades[0].id == 2 && trades[0].ts_ns == 1'003'000'000);
-    assert(trades[1].id == 4 && trades[1].ts_ns == 1'009'000'000);
+    const auto count = replayRows(rows, offsets, MessageType::ORDER_REQUEST, write, start, true, wait);
+    assert(count == 2 && requests.size() == 2);
+    assert(requests[0].client_order_id == 2 && requests[0].ts_ns == 1'003'000'000);
+    assert(requests[1].client_order_id == 4 && requests[1].ts_ns == 1'009'000'000);
     assert(deadlines.size() == 3);
     assert(deadlines[1] - deadlines[0] == 6ms);
-    assert(deadlines[2] - deadlines[1] == 11ms); // Wait through the last quote.
+    assert(deadlines[2] - deadlines[1] == 11ms); // Wait through the last market-data update.
 
     std::ostringstream file;
-    const auto file_count = replayRows(rows, MessageType::TRADE, file, start, false);
+    const auto file_count = replayRows(rows, MessageType::ORDER_REQUEST, file, start, false);
     assert(file_count == count && file.str() == written);
 
     std::size_t waits{};
-    trades.clear();
-    const auto stopped = replayRows(rows, offsets, MessageType::TRADE, write, start, true,
+    requests.clear();
+    const auto stopped = replayRows(rows, offsets, MessageType::ORDER_REQUEST, write, start, true,
         [&](auto) { return ++waits == 1; });
-    assert(stopped == 1 && trades.size() == 1 && trades[0].id == 2);
+    assert(stopped == 1 && requests.size() == 1 && requests[0].client_order_id == 2);
     assert(waits == 2);
 }
 
 static std::string encodedFrame(const auto& message) {
-    std::array<std::byte, kNewOrderWireSize> bytes{};
+    std::array<std::byte, kOrderResponseWireSize> bytes{};
     const auto result = encode(message, bytes);
     assert(result.error == CodecError::NONE);
     return {reinterpret_cast<const char*>(bytes.data()), result.bytes_written};
 }
 
 static void testResponseValidation() {
-    const auto order = encodedFrame(NewOrder{});
+    const auto response = encodedFrame(OrderResponse{});
     std::istringstream empty;
-    validateNewOrders(empty);
-    std::istringstream multiple{order + order + order};
-    validateNewOrders(multiple);
+    validateOrderResponses(empty);
+    std::istringstream multiple{response + response + response};
+    validateOrderResponses(multiple);
 
     const auto expectInvalid = [](const std::string& bytes) {
         std::istringstream input{bytes};
         try {
-            validateNewOrders(input);
+            validateOrderResponses(input);
         } catch (const std::runtime_error&) {
             return;
         }
         assert(false && "Invalid response stream passed validation");
     };
-    auto invalid_version = order;
+    auto invalid_version = response;
     invalid_version[3] = 0;
-    expectInvalid(order + invalid_version);
-    expectInvalid(order + encodedFrame(Heartbeat{}));
-    expectInvalid(order + order.substr(0, order.size() - 1));
+    expectInvalid(response + invalid_version);
+    expectInvalid(response + encodedFrame(Heartbeat{}));
+    expectInvalid(response + response.substr(0, response.size() - 1));
 }
 
 int main() {

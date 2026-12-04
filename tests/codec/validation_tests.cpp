@@ -21,10 +21,10 @@ namespace {
 
     void testIncompleteInput() {
         assertIncompletePrefixes(fixtures::heartbeatBytes);
-        assertIncompletePrefixes(fixtures::quoteBytes);
-        assertIncompletePrefixes(fixtures::tradeBytes);
+        assertIncompletePrefixes(fixtures::marketDataBytes);
+        assertIncompletePrefixes(fixtures::orderRequestBytes);
         assertIncompletePrefixes(fixtures::sessionControlBytes);
-        assertIncompletePrefixes(fixtures::newOrderBytes);
+        assertIncompletePrefixes(fixtures::orderResponseBytes);
     }
 
     void testMalformedHeaders() {
@@ -58,13 +58,13 @@ namespace {
     }
 
     void testShortOutputBuffers() {
-        const Trade trade {
+        const OrderRequest request {
             .symbol = "somesymbol",
             .ts_ns = fixtures::timestamp,
             .qty = 100,
-            .px = 100000,
-            .aggressor = Aggressor::BUY,
-            .id = 42
+            .limit_px = 100000,
+            .side = OrderSide::BUY,
+            .client_order_id = 42
         };
 
         const SessionControl sessionControl {
@@ -72,7 +72,7 @@ namespace {
             .state = SessionState::HALT
         };
 
-        const Quote quote {
+        const MarketData marketData {
             .symbol = "somenewsymb",
             .ts_ns = fixtures::timestamp,
             .bid_qty = 25,
@@ -86,16 +86,16 @@ namespace {
         };
 
         assertShortOutputBuffers<kHeartbeatWireSize>(heartbeat);
-        assertShortOutputBuffers<kQuoteWireSize>(quote);
-        assertShortOutputBuffers<kTradeWireSize>(trade);
+        assertShortOutputBuffers<kMarketDataWireSize>(marketData);
+        assertShortOutputBuffers<kOrderRequestWireSize>(request);
         assertShortOutputBuffers<kSessionControlWireSize>(sessionControl);
     }
 
     void testInvalidFields() {
-        auto invalidAggressor = fixtures::tradeBytes;
-        invalidAggressor[36] = std::byte{0x58}; // 'X'
+        auto invalidOrderSide = fixtures::orderRequestBytes;
+        invalidOrderSide[36] = std::byte{0x58}; // 'X'
 
-        assertDecodeError(invalidAggressor, CodecError::INVALID_FIELD);
+        assertDecodeError(invalidOrderSide, CodecError::INVALID_FIELD);
 
         auto invalidState = fixtures::sessionControlBytes;
         invalidState[12] = std::byte{0xFF};
@@ -104,13 +104,13 @@ namespace {
     }
 
     void testInvalidEncoding() {
-        Trade invalidTrade {
+        OrderRequest invalidOrderRequest {
             .symbol = "somesymbol",
             .ts_ns = fixtures::timestamp,
             .qty = 100,
-            .px = 100000,
-            .aggressor = Aggressor::BUY,
-            .id = 42
+            .limit_px = 100000,
+            .side = OrderSide::BUY,
+            .client_order_id = 42
         };
 
         SessionControl invalidSessionControl {
@@ -119,11 +119,11 @@ namespace {
         };
 
 
-        invalidTrade.aggressor = static_cast<Aggressor>('X');
+        invalidOrderRequest.side = static_cast<OrderSide>('X');
         invalidSessionControl.state = static_cast<SessionState>(0xFF);
 
-        assertEncodeError<kTradeWireSize>(
-            invalidTrade, CodecError::INVALID_FIELD
+        assertEncodeError<kOrderRequestWireSize>(
+            invalidOrderRequest, CodecError::INVALID_FIELD
         );
 
         assertEncodeError<kSessionControlWireSize>(

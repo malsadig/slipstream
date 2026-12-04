@@ -1,6 +1,6 @@
 #pragma once
 
-#include "trading/order_sink.hpp"
+#include "trading/response_sink.hpp"
 #include "slipstream/codec.hpp"
 
 #include <array>
@@ -14,9 +14,9 @@
 #include <sys/socket.h>
 
 namespace slipstream::server {
-    class TcpOrderSink final : public IOrderSink {
+    class TcpResponseSink final : public IResponseSink {
     public:
-        explicit TcpOrderSink(int fd) : fd_(fd) {}
+        explicit TcpResponseSink(int fd) : fd_(fd) {}
 
         template<class T>
         void sendStamped(T message) {
@@ -30,7 +30,7 @@ namespace slipstream::server {
 
             message.ts_ns = static_cast<std::uint64_t>(now);
 
-            std::array<std::byte, kNewOrderWireSize> frame{};
+            std::array<std::byte, kOrderResponseWireSize> frame{};
             const auto encoded = encode(message, frame);
 
             if (encoded.error != CodecError::NONE) {
@@ -67,8 +67,8 @@ namespace slipstream::server {
             }
         }
 
-        void send(NewOrder order) override {
-            sendStamped(order);
+        void send(OrderResponse response) override {
+            sendStamped(response);
         }
 
         void send(SessionControl control) override {
